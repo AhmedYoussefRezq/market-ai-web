@@ -1,0 +1,41 @@
+name: Gold entry alert
+
+# GitHub's scheduler runs at best every 5 minutes and can lag a few more under
+# load, so this is near-real-time (minutes), not a true instant push.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gold-alert
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Keeps the "already alerted for this bar" marker between runs.
+      - uses: actions/cache@v4
+        with:
+          path: push/.state.json
+          key: alert-state-${{ github.run_id }}
+          restore-keys: |
+            alert-state-
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check gold and push if an entry setup is live
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER }}
+          ALERT_TF: ${{ vars.ALERT_TF }}
+        run: node push/check.js
