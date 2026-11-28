@@ -712,6 +712,87 @@ function proNotifyRec(sym,tf,rec){
     }
   }
 }
+/* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
+   daily break 21:00–22:00 UTC) ---------- */
+var SESSION_ALARM=true, SESSION_TIMER=null, SESSION_LAST=null;
+var SESSION_OPEN_MIN=22*60, SESSION_CLOSE_MIN=21*60;
+function sessionStateAt(ms){
+  const d=new Date(ms), day=d.getUTCDay();
+  const m=d.getUTCHours()*60+d.getUTCMinutes()+d.getUTCSeconds()/60;
+  if(day===6) return false;                                  // السبت
+  if(day===5 && m>=SESSION_CLOSE_MIN) return false;           // الجمعة بعد الغلق
+  if(day===0 && m<SESSION_OPEN_MIN) return false;             // الحد قبل الافتتاح
+  if(m>=SESSION_CLOSE_MIN && m<SESSION_OPEN_MIN) return false; // الاستراحة اليومية
+  return true;
+}
+function sessionNextChange(ms){
+  const nowState=sessionStateAt(ms), base=new Date(ms);
+  const t0=Date.UTC(base.getUTCFullYear(),base.getUTCMonth(),base.getUTCDate());
+  let best=null;
+  for(let i=0;i<9;i++){
+    [SESSION_CLOSE_MIN,SESSION_OPEN_MIN].forEach(min=>{
+      const t=t0+i*86400000+min*60000;
+      // only the boundary that actually flips the state counts
+      if(t>ms && sessionStateAt(t)!==nowState && (best===null||t<best)) best=t;
+    });
+  }
+  return best||ms;
+}
+function sessionDur(ms){
+  const m=Math.max(0,Math.round(ms/60000)), h=Math.floor(m/60);
+  return (h?h+'س ':'')+(m%60)+'د';
+}
+function sessionWhen(ms){
+  return new Date(ms).toLocaleString('ar-EG',{weekday:'short',hour:'2-digit',minute:'2-digit'});
+}
+function sessionText(now){
+  const open=sessionStateAt(now), next=sessionNextChange(now);
+  return {open,next,
+    label:open?('السوق مفتوح · يقفل بعد '+sessionDur(next-now))
+              :('السوق مقفول · يفتح بعد '+sessionDur(next-now))};
+}
+function renderSession(){
+  const btn=proEl('sessionChip'); if(!btn) return null;
+  const now=Date.now(), s=sessionText(now);
+  btn.className='session-chip '+(s.open?'s-open':'s-closed')+(SESSION_ALARM?'':' s-muted');
+  btn.innerHTML='<i class="dot"></i><span>'+esc(s.label)+'</span>'+
+    (SESSION_ALARM?'':'<b class="bell-off">منبه مقفول</b>');
+  btn.title=(s.open?'غلق':'فتح')+' السوق '+sessionWhen(s.next)+' · اضغط '+(SESSION_ALARM?'لإيقاف':'لتشغيل')+' المنبه';
+  return s;
+}
+function proSessionNotify(open,next){
+  const txt=open?'السوق فتح — الذهب بيتداول دلوقتي':('السوق قفل — التداول وقف لحد '+sessionWhen(next));
+  const toast=proEl('autoToast');
+  if(toast){ toast.textContent=txt; toast.style.display='block';
+    setTimeout(()=>{ toast.style.display='none'; },12000); }
+  if('Notification' in window && Notification.permission==='granted'){
+    const title=open?'Market AI Pro — السوق فتح':'Market AI Pro — السوق قفل';
+    const opts={body:txt,icon:'icon-192.png',tag:'market-ai-session',data:{url:'./pro.html'}};
+    if('serviceWorker' in navigator){
+      navigator.serviceWorker.ready
+        .then(reg=>reg.showNotification(title,opts))
+        .catch(()=>{ try{ new Notification(title,opts); }catch(e){} });
+    }else{
+      try{ new Notification(title,opts); }catch(e){}
+    }
+  }
+}
+function tickSession(){
+  const now=Date.now(), s=renderSession()||sessionText(now);
+  const cur=s.open?'open':'closed';
+  if(SESSION_LAST && SESSION_LAST!==cur && SESSION_ALARM) proSessionNotify(s.open,s.next);
+  SESSION_LAST=cur;
+  return s;
+}
+function toggleSessionAlarm(){
+  SESSION_ALARM=!SESSION_ALARM;
+  const p=proPrefs(); p.alarm={on:SESSION_ALARM}; proSavePrefs(p);
+  if(SESSION_ALARM && 'Notification' in window && Notification.permission==='default'){
+    try{ Notification.requestPermission(); }catch(e){}
+  }
+  err(SESSION_ALARM?'منبه فتح/غلق السوق شغال — هيشعرك بالفتح والغلق.':'منبه فتح/غلق السوق اتوقف.');
+  tickSession();
+}
 async function proAutoAnalyze(){
   const sym=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H1';
   // Keep context fresh so AI sees latest market+news.
@@ -811,6 +892,11 @@ function proInit(){
     auto.checked=!!ap.on;
     if(ap.on){ startAuto(ap.mins||5); registerPeriodic(720); }
   }
+  const alarmPref=proPrefs().alarm;
+  SESSION_ALARM=!(alarmPref && alarmPref.on===false);
+  tickSession();
+  if(SESSION_TIMER) clearInterval(SESSION_TIMER);
+  SESSION_TIMER=setInterval(tickSession,20000);
   [proEl('proSymbol'),proEl('proInterval'),proEl('proModel')].forEach(n=>{
     if(n) n.addEventListener('change',()=>{
       const prefs=proPrefs();

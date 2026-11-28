@@ -46,6 +46,20 @@ button:disabled{opacity:.5;cursor:not-allowed}
   border:0;color:#fff;background:var(--accent)}
 .key-btn:hover{background:var(--accent-dark)}
 
+/* market session chip */
+.session-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;font-size:11.5px;font-weight:700;
+  color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:6px;cursor:pointer;
+  white-space:nowrap;max-width:280px}
+.session-chip:hover{color:var(--txt);border-color:var(--line2)}
+.session-chip .dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}
+.session-chip.s-open{color:#0a9d7d;border-color:rgba(8,153,129,.35);background:rgba(8,153,129,.09)}
+.session-chip.s-open .dot{background:#08a87e;animation:livePulse 2s infinite}
+.session-chip.s-closed{color:#d9534f;border-color:rgba(217,83,79,.35);background:rgba(217,83,79,.08)}
+.session-chip.s-closed .dot{background:#d9534f}
+.session-chip.s-muted{color:var(--muted);background:var(--panel2);border-color:var(--line)}
+.session-chip.s-muted .dot{background:var(--muted);animation:none}
+.session-chip .bell-off{font-size:10px;font-weight:700;color:var(--muted);border-inline-start:1px solid var(--line);padding-inline-start:7px}
+
 /* toolbar */
 .toolbar{min-height:46px;display:flex;align-items:center;gap:10px;padding:6px 18px;
   background:var(--panel);border-bottom:1px solid var(--line)}
