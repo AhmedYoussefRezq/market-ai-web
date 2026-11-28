@@ -1,6 +1,6 @@
-importScripts('./session.js');
+importScripts('./session.js', './strategy.js');
 
-const CACHE = 'market-ai-web-v33';
+const CACHE = 'market-ai-web-v34';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
 const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './session.js', './strategy.js', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
@@ -35,24 +35,15 @@ self.addEventListener('periodicsync', event => {
       const rows = await res.json();
       const step = 86400, cut = Math.floor(Date.now()/1000/step)*step;
       // closed daily candles only — the forming bar is rewritten on every tick
-      const cl = (Array.isArray(rows) ? rows : [])
+      // Same strategy module the app and the Actions script use (no local RSI copy).
+      const cs = (Array.isArray(rows) ? rows : [])
         .filter(k => Math.floor(Number(k[0])/1000) < cut)
-        .map(k => Number(k[4])).filter(x => isFinite(x));
-      if (cl.length < 60) return;
-      const ema = p => { const k = 2/(p+1); let e = cl[0]; for (let i=1;i<cl.length;i++) e = cl[i]*k + e*(1-k); return e; };
-      const p = 14; let g = 0, l = 0;
-      for (let i=1;i<=p;i++) { const diff = cl[i]-cl[i-1]; g += Math.max(diff,0); l += Math.max(-diff,0); }
-      g /= p; l /= p;
-      let rsi = l === 0 ? 100 : 100 - 100/(1+g/l), prev;
-      for (let i=p+1;i<cl.length;i++) {
-        const diff = cl[i]-cl[i-1];
-        g = (g*(p-1)+Math.max(diff,0))/p; l = (l*(p-1)+Math.max(-diff,0))/p;
-        prev = rsi; rsi = l === 0 ? 100 : 100 - 100/(1+g/l);
-      }
-      const up = prev <= 50 && rsi > 50, dn = prev >= 50 && rsi < 50;
-      const e20 = ema(20), e50 = ema(50);
-      const bias = up && e20 > e50 ? 'BUY' : dn && e20 < e50 ? 'SELL' : 'WAIT';
-      if (bias === 'WAIT') return;
+        .map(k => ({ t: Math.floor(Number(k[0])/1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4] }))
+        .filter(x => [x.o, x.h, x.l, x.c].every(isFinite));
+      if (cs.length < STRAT.slow + 3) return;
+      const sig = strategySignal(cs);
+      if (!sig) return;
+      const bias = sig.bias;
       // Never alert on a setup the app's own gate rejected (or one older than 48h).
       let gate = null;
       try {
