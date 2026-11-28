@@ -368,8 +368,9 @@ async function loadHistory(symbol, tf){
   const toC=arr=>arr.map(a=>({t:a[0],o:a[1],h:a[2],l:a[3],c:a[4]}));
   let cs=[], source='history';
   if(raw){
-    if(tf==='H4' && raw.H1 && raw.H1.length) cs=resample(toC(raw.H1),4);
-    else if(raw[tf]) cs=toC(raw[tf]);
+    // Prefer a native H4 series (Binance grid) and only resample when it is missing.
+    if(raw[tf] && raw[tf].length) cs=toC(raw[tf]);
+    else if(tf==='H4' && raw.H1 && raw.H1.length) cs=resample(toC(raw.H1),4);
   }
   if(cs.length<120){
     try{ cs=await fetchCandles(symbol,tf); source='live'; }catch(e){}
@@ -700,7 +701,8 @@ async function liveGoldSnapshot(interval='H1'){
     recent_candles:cs.slice(-16).map(c=>({t:new Date(c.t*1000).toISOString().slice(0,16).replace('T',' '),
       o:+c.o.toFixed(4),h:+c.h.toFixed(4),l:+c.l.toFixed(4),c:+c.c.toFixed(4)})),
     chart:cs.slice(-80).map(c=>({t:c.t,o:+c.o.toFixed(4),h:+c.h.toFixed(4),l:+c.l.toFixed(4),c:+c.c.toFixed(4)})),
-    candles:cs,
+    candles:cs,      // calibrated to the XAU spot (display + indicators)
+    raw_candles:raw, // untouched PAXG bars — same basis as the saved history, for the gate
     macro, news:[], warnings
   };
 }

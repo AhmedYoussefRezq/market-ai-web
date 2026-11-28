@@ -28,7 +28,7 @@ var PRO_BUSY = false;
 
 function proEl(id){ return document.getElementById(id); }
 var PRO_LIVE_CHART=null;
-var PRO_CANDLES=null, PRO_CANDLES_TF=null;
+var PRO_CANDLES=null, PRO_CANDLES_RAW=null, PRO_CANDLES_TF=null;
 var GATE_CACHE={key:'',at:0,data:null};
 function proPrefs(){
   try{ return JSON.parse(localStorage.getItem(PRO_PREF_KEY)||'{}'); }catch(e){ return {}; }
@@ -231,6 +231,7 @@ async function buildProContext(withBasics=true){
       if(PRO_CTX.archived_news) ctx.archived_news=PRO_CTX.archived_news;
     }
     PRO_CANDLES=(snap.candles && snap.candles.length>=120) ? snap.candles : null;
+    PRO_CANDLES_RAW=(snap.raw_candles && snap.raw_candles.length>=120) ? snap.raw_candles : null;
     PRO_CANDLES_TF=snap.interval||interval;
   }
   PRO_LIVE_CHART = (snap && snap.live && snap.chart && snap.chart.length>=20) ? snap.chart : null;
@@ -396,7 +397,9 @@ function alignSeries(histIn,liveIn,tf){
 }
 async function gateCandles(symbol,tf){
   let hist=null, live=null;
-  if(symbol==='XAUUSD' && PRO_CANDLES && PRO_CANDLES.length>=120 && PRO_CANDLES_TF===tf) live=PRO_CANDLES;
+  // Judge gold on the raw PAXG bars: they share the saved history's basis, so the
+  // calibration factor is exactly 1 and no spot tick can move the result.
+  if(symbol==='XAUUSD' && PRO_CANDLES && PRO_CANDLES.length>=120 && PRO_CANDLES_TF===tf) live=PRO_CANDLES_RAW||PRO_CANDLES;
   if(live) live=closedOnly(live,tf);
 
   // Only H1/H4/D1 have saved history; M15/M30 live on the live candles alone,
@@ -819,7 +822,7 @@ function proInit(){
   // Changing instrument/timeframe must rebuild context and re-run the gate.
   [proEl('proSymbol'),proEl('proInterval')].forEach(n=>{
     if(n) n.addEventListener('change',()=>{
-      PRO_CANDLES=null; PRO_CANDLES_TF=null; GATE_CACHE={key:'',at:0,data:null}; PRO_CTX=null;
+      PRO_CANDLES=null; PRO_CANDLES_RAW=null; PRO_CANDLES_TF=null; GATE_CACHE={key:'',at:0,data:null}; PRO_CTX=null;
       try{ localStorage.removeItem(PRO_REC_KEY); }catch(e){}
       renderRec(null);
       refreshContext();
