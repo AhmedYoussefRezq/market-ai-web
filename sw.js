@@ -1,4 +1,4 @@
-const CACHE = 'market-ai-web-v29';
+const CACHE = 'market-ai-web-v30';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
 const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
@@ -7,9 +7,13 @@ const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './app
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
+// Data caches the app and this worker share must survive worker updates.
+const DATA_CACHES = ['market-ai-gate-v1', 'market-ai-signals-v1'];
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys
+      .filter(k => k !== CACHE && !DATA_CACHES.includes(k))
+      .map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
