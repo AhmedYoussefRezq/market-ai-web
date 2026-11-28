@@ -1,4 +1,4 @@
-const CACHE = 'market-ai-web-v28';
+const CACHE = 'market-ai-web-v29';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
 const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
@@ -14,14 +14,20 @@ self.addEventListener('activate', e => {
 });
 
 // Background coarse check (no API keys in SW): rule-based filter only.
-// Notifies the user to open the app for full AI analysis.
+// Reads LIVE Binance candles (never the static history file), so a stale file
+// can no longer trigger an old signal. Notifies the user to open the app.
 self.addEventListener('periodicsync', event => {
   if (event.tag !== 'market-ai-check') return;
   event.waitUntil((async () => {
     try {
-      const r = await fetch('./data/history/XAUUSD.json', { cache: 'no-store' });
-      const d = await r.json();
-      const cl = (d.D1 || []).map(x => Number(x[4])).filter(x => isFinite(x));
+      const res = await fetch('https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=1d&limit=500', { cache: 'no-store' });
+      if (!res.ok) return;
+      const rows = await res.json();
+      const step = 86400, cut = Math.floor(Date.now()/1000/step)*step;
+      // closed daily candles only — the forming bar is rewritten on every tick
+      const cl = (Array.isArray(rows) ? rows : [])
+        .filter(k => Math.floor(Number(k[0])/1000) < cut)
+        .map(k => Number(k[4])).filter(x => isFinite(x));
       if (cl.length < 60) return;
       const ema = p => { const k = 2/(p+1); let e = cl[0]; for (let i=1;i<cl.length;i++) e = cl[i]*k + e*(1-k); return e; };
       const p = 14; let g = 0, l = 0;
