@@ -424,6 +424,15 @@ async function ensureGate(){
   }
   const g=gateFromCandles(got.candles,symbol,tf,got.source);
   GATE_CACHE={key,at:Date.now(),data:g};
+  // Share the verdict with the service worker so background alerts never fire
+  // for a setup the gate rejected.
+  try{
+    const c=await caches.open('market-ai-gate-v1');
+    const prev=await c.match('gates').then(x=>x&&x.text()).catch(()=>null);
+    let map={}; try{ map=prev?JSON.parse(prev):{}; }catch(e){}
+    map[tf]={symbol,pass:g.pass,pf:g.pf,trades:g.trades,at:Date.now()};
+    await c.put('gates', new Response(JSON.stringify(map)));
+  }catch(e){}
   return g;
 }
 function renderGate(g){
@@ -694,15 +703,12 @@ async function proSend(preset){
 /* ---------- automatic analysis + phone alerts ---------- */
 var AUTO_TIMER=null;
 function proSignalKey(sym,tf){ return 'market-ai-signal-'+sym+'-'+tf; }
-function proNotifyRec(sym,tf,rec){
-  const targets=Array.isArray(rec.targets)?rec.targets.join(' / '):fmt(rec.targets);
-  const body=sym+' / '+tf+' · '+String(rec.bias||'').toUpperCase()+' · دخول '+fmt(rec.entry)+' · وقف '+fmt(rec.stop)+' · هدف '+targets;
+function showProNotification(title,body,tag){
   const toast=proEl('autoToast');
-  if(toast){ toast.textContent='تنبيه AI: '+body; toast.style.display='block';
+  if(toast){ toast.textContent=body; toast.style.display='block';
     setTimeout(()=>{ toast.style.display='none'; },16000); }
   if('Notification' in window && Notification.permission==='granted'){
-    const title='Market AI Pro — توصية AI';
-    const opts={body,icon:'icon-192.png',tag:'market-ai-ai',data:{url:'./pro.html'}};
+    const opts={body,icon:'icon-192.png',tag:tag||'market-ai',data:{url:'./pro.html'}};
     if('serviceWorker' in navigator){
       navigator.serviceWorker.ready
         .then(reg=>reg.showNotification(title,opts))
@@ -710,7 +716,69 @@ function proNotifyRec(sym,tf,rec){
     }else{
       try{ new Notification(title,opts); }catch(e){}
     }
+    return true;
   }
+  return false;
+}
+/* ---------- entry-opportunity alerts ---------- */
+var OPP_KEY='market-ai-opp-v1', OPP_COOLDOWN=90*60*1000;
+function oppAlertsOn(){ const p=proPrefs().alert; return !(p && p.on===false); }
+function isEntrySignal(rec){
+  const b=String((rec&&rec.bias)||'').toUpperCase();
+  return (b==='BUY'||b==='SELL') && Number(rec.entry)>0 && Number(rec.stop)>0;
+}
+function oppFingerprint(sym,tf,rec){
+  return [sym,tf,String(rec.bias).toUpperCase(),
+    Math.round(Number(rec.entry)*10)/10, Math.round(Number(rec.stop)*10)/10].join('|');
+}
+function maybeNotifyOpportunity(sym,tf,rec,opts){
+  opts=opts||{};
+  if(!opts.test){
+    if(!oppAlertsOn()) return 'off';
+    if(!isEntrySignal(rec)) return 'no-signal';
+    if(typeof sessionStateAt==='function' && !sessionStateAt(Date.now())) return 'closed';
+    let last=null; try{ last=JSON.parse(localStorage.getItem(OPP_KEY)||'null'); }catch(e){}
+    if(last && last.k===oppFingerprint(sym,tf,rec) && Date.now()-(last.at||0)<OPP_COOLDOWN) return 'dupe';
+  }
+  const tg=Array.isArray(rec.targets)?rec.targets.map(fmt).join(' / '):fmt(rec.targets);
+  const head=String(rec.bias).toUpperCase()+' '+sym+' / '+tf;
+  const body=head+' · دخول '+fmt(rec.entry)+' · وقف '+fmt(rec.stop)+
+    (tg&&tg!=='-'?(' · هدف '+tg):'')+(isFinite(Number(rec.rr))?(' · R:R '+fmt(rec.rr)):'');
+  const system=showProNotification('فرصة دخول — '+head, body, 'market-ai-opp');
+  if(!opts.test){ try{ localStorage.setItem(OPP_KEY, JSON.stringify({k:oppFingerprint(sym,tf,rec),at:Date.now()})); }catch(e){} }
+  return system?'system':'toast';
+}
+function notifStateText(){
+  if(!('Notification' in window)) return 'المتصفح ما بيدعمش — على آيفون ضيف التطبيق للشاشة الرئيسية (iOS 16.4+).';
+  if(Notification.permission==='granted') return 'الإشعارات مسموحة ✅';
+  if(Notification.permission==='denied') return 'ممنوعة من المتصفح — اسمح بيها من إعدادات الموقع.';
+  return 'محتاج سماح للإشعارات.';
+}
+function renderNotifState(){
+  const st=proEl('notifState'); if(st) st.textContent=notifStateText();
+  const box=proEl('oppAlert'); if(box) box.checked=oppAlertsOn();
+}
+async function askNotifyPermission(){
+  if(!('Notification' in window)){ err('المتصفح ما بيدعمش الإشعارات. على آيفون: ضيف التطبيق للشاشة الرئيسية الأول (iOS 16.4+).'); return; }
+  try{ await Promise.race([Notification.requestPermission(), new Promise(r=>setTimeout(r,4000))]); }catch(e){}
+  renderNotifState();
+  err(Notification.permission==='granted'?'تم السماح — هتوصلك إشعارات الفرص.':'الإشعارات لسه ممنوعة — اسمح بيها من إعدادات الموقع في المتصفح.');
+}
+function toggleOppAlert(){
+  const on=!!proEl('oppAlert')?.checked;
+  const p=proPrefs(); p.alert={on}; proSavePrefs(p);
+  if(on){
+    // The alert needs the periodic AI scan — switch it on together.
+    const auto=proEl('proAuto');
+    if(auto && !auto.checked){ auto.checked=true; toggleAuto(); }
+    if('Notification' in window && Notification.permission==='default') askNotifyPermission();
+  }
+  err(on?'منبه الفرص شغال — التحليل التلقائي اتشغّل معاه، والتنبيه بييجي عند فرصة دخول مقبولة.':'منبه الفرص اتوقف.');
+  renderNotifState();
+}
+function testNotify(){
+  const r=maybeNotifyOpportunity('XAUUSD','D1',{bias:'BUY',entry:3650,stop:3620,targets:[3700,3750],rr:2.3},{test:true});
+  err(r==='system'?'اتبعت إشعار تجريبي — شوفه على الهاتف.':'الإشعارات مش مسموحة، فطلع تنبيه جوه الصفحة بس. اضغط «سماح بالإشعارات».');
 }
 /* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
    daily break 21:00–22:00 UTC) ---------- */
@@ -818,7 +886,8 @@ async function proAutoAnalyze(){
     const last=proLoadRec();
     const changed=!last || last.bias!==rec.bias || String(last.entry)!==String(rec.entry) || String(last.stop)!==String(rec.stop);
     proSaveRec(rec); renderRec(rec);
-    if(changed && String(rec.bias).toUpperCase()!=='WAIT') proNotifyRec(sym,tf,rec);
+    // Only a fresh BUY/SELL from a passing gate counts as an entry opportunity.
+    if(changed && isEntrySignal(rec) && gate.pass) maybeNotifyOpportunity(sym,tf,rec);
     return rec;
   }catch(e){ return null; }
 }
@@ -892,6 +961,7 @@ function proInit(){
     auto.checked=!!ap.on;
     if(ap.on){ startAuto(ap.mins||5); registerPeriodic(720); }
   }
+  renderNotifState();
   const alarmPref=proPrefs().alarm;
   SESSION_ALARM=!(alarmPref && alarmPref.on===false);
   tickSession();

@@ -46,6 +46,13 @@ button:disabled{opacity:.5;cursor:not-allowed}
   border:0;color:#fff;background:var(--accent)}
 .key-btn:hover{background:var(--accent-dark)}
 
+/* opportunity alerts card */
+.alert-card{margin:14px 0;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.alert-card .key-title{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.alert-card .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.alert-card .switch{margin:0}
+.alert-card p{margin:6px 0 0}
+
 /* market session chip */
 .session-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;font-size:11.5px;font-weight:700;
   color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:6px;cursor:pointer;

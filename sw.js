@@ -1,4 +1,4 @@
-const CACHE = 'market-ai-web-v25';
+const CACHE = 'market-ai-web-v28';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
 const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
@@ -37,12 +37,20 @@ self.addEventListener('periodicsync', event => {
       const e20 = ema(20), e50 = ema(50);
       const bias = up && e20 > e50 ? 'BUY' : dn && e20 < e50 ? 'SELL' : 'WAIT';
       if (bias === 'WAIT') return;
+      // Never alert on a setup the app's own gate rejected (or one older than 48h).
+      let gate = null;
+      try {
+        const gc = await caches.open('market-ai-gate-v1');
+        const txt = await gc.match('gates').then(x => x && x.text());
+        gate = txt ? (JSON.parse(txt).D1 || null) : null;
+      } catch (e) {}
+      if (!gate || gate.pass !== true || (Date.now() - (gate.at || 0)) > 48*3600*1000) return;
       const cache = await caches.open('market-ai-signals-v1');
       const old = await cache.match('signal').then(x => x && x.text()).catch(() => null);
       if (old === bias) return;
       await cache.put('signal', new Response(bias));
       await self.registration.showNotification('Market AI Pro — فرصة محتملة', {
-        body: 'XAUUSD / D1 · إشارة '+bias+' — افتح التطبيق للتحليل AI',
+        body: 'XAUUSD / D1 · إشارة '+bias+' (الإعداد مقبول في بوابة الباكتيست) — افتح التطبيق للتأكيد',
         icon: 'icon-192.png', tag: 'market-ai-bg', data: { url: './pro.html' }
       });
     } catch (e) {}
