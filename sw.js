@@ -1,6 +1,8 @@
-const CACHE = 'market-ai-web-v31';
+importScripts('./session.js');
+
+const CACHE = 'market-ai-web-v32';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
-const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './app.js',
+const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './session.js', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './apple-touch-icon.png', './data/market.json'];
 
@@ -17,18 +19,8 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 
-// Same session rules as the app's session chip: Sun 22:00 → Fri 21:00 UTC,
-// with the daily 21:00–22:00 break. No alerts while the market is closed.
-const SESSION_OPEN_MIN = 22 * 60, SESSION_CLOSE_MIN = 21 * 60;
-function marketOpenAt(ms) {
-  const d = new Date(ms), day = d.getUTCDay();
-  const m = d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60;
-  if (day === 6) return false;                            // Saturday
-  if (day === 5 && m >= SESSION_CLOSE_MIN) return false;   // after Friday close
-  if (day === 0 && m < SESSION_OPEN_MIN) return false;     // before Sunday open
-  if (m >= SESSION_CLOSE_MIN && m < SESSION_OPEN_MIN) return false; // daily break
-  return true;
-}
+// Session hours come from the shared rules in session.js (same ones the chip uses).
+const marketOpenAt = ms => MarketSession.sessionStateAt(ms);
 
 // Background coarse check (no API keys in SW): rule-based filter only.
 // Reads LIVE Binance candles (never the static history file), so a stale file

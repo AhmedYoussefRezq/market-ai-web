@@ -783,16 +783,9 @@ function testNotify(){
 /* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
    daily break 21:00–22:00 UTC) ---------- */
 var SESSION_ALARM=true, SESSION_TIMER=null, SESSION_LAST=null;
-var SESSION_OPEN_MIN=22*60, SESSION_CLOSE_MIN=21*60;
-function sessionStateAt(ms){
-  const d=new Date(ms), day=d.getUTCDay();
-  const m=d.getUTCHours()*60+d.getUTCMinutes()+d.getUTCSeconds()/60;
-  if(day===6) return false;                                  // السبت
-  if(day===5 && m>=SESSION_CLOSE_MIN) return false;           // الجمعة بعد الغلق
-  if(day===0 && m<SESSION_OPEN_MIN) return false;             // الحد قبل الافتتاح
-  if(m>=SESSION_CLOSE_MIN && m<SESSION_OPEN_MIN) return false; // الاستراحة اليومية
-  return true;
-}
+// Rules live in session.js only; the SW imports the same file.
+var SESSION_OPEN_MIN=MarketSession.OPEN_MIN, SESSION_CLOSE_MIN=MarketSession.CLOSE_MIN;
+function sessionStateAt(ms){ return MarketSession.sessionStateAt(ms); }
 function sessionNextChange(ms){
   const nowState=sessionStateAt(ms), base=new Date(ms);
   const t0=Date.UTC(base.getUTCFullYear(),base.getUTCMonth(),base.getUTCDate());
