@@ -359,7 +359,27 @@ function gateFromCandles(cs,symbol,tf,source){
 }
 // Stitch the long saved history with the live candles, scaling the live leg to the
 // history's price basis so the seam doesn't look like a fake gap.
-function alignSeries(hist,live){
+// candle.t is in SECONDS (Binance kline open time / 1000)
+const GATE_TF_SEC={M15:900,M30:1800,H1:3600,H4:14400,D1:86400};
+function gateTfSec(tf){ return GATE_TF_SEC[tf]||0; }
+// The newest live candle is still forming and its price is rewritten on every tick,
+// so a backtest over it changes on each refresh. The gate only judges closed bars.
+function closedOnly(cs,tf){
+  const step=gateTfSec(tf);
+  if(!step||!cs||cs.length<2) return cs||[];
+  const cut=Math.floor(Date.now()/1000/step)*step;
+  const out=cs.filter(c=>c.t<cut);
+  return out.length>=2?out:cs.slice(0,-1);
+}
+// Saved D1 history is stamped at 05:00 UTC while Binance opens the day at 00:00,
+// so the two legs share no timestamps at all. Snap everything to the candle grid.
+function snapTime(cs,tf){
+  const step=gateTfSec(tf);
+  if(!step||!cs) return cs||[];
+  return cs.map(c=>{ const t=Math.floor(c.t/step)*step; return t===c.t?c:{...c,t}; });
+}
+function alignSeries(histIn,liveIn,tf){
+  const hist=closedOnly(snapTime(histIn,tf),tf), live=closedOnly(snapTime(liveIn,tf),tf);
   if(!hist||!hist.length) return live||[];
   if(!live||!live.length) return hist;
   const byT=new Map(hist.map(c=>[c.t,c.c]));
@@ -367,6 +387,7 @@ function alignSeries(hist,live){
   live.forEach(c=>{ const h=byT.get(c.t); if(h&&c.c) ratios.push(h/c.c); });
   let factor=1;
   if(ratios.length>=5){ ratios.sort((a,b)=>a-b); factor=ratios[Math.floor(ratios.length/2)]; }
+  factor=+factor.toFixed(4); // fixed 0.01% grid so tick noise can't move the seam
   const scaled=factor===1?live:live.map(c=>({...c,o:c.o*factor,h:c.h*factor,l:c.l*factor,c:c.c*factor}));
   const map=new Map();
   hist.forEach(c=>map.set(c.t,c));
@@ -376,13 +397,15 @@ function alignSeries(hist,live){
 async function gateCandles(symbol,tf){
   let hist=null, live=null;
   if(symbol==='XAUUSD' && PRO_CANDLES && PRO_CANDLES.length>=120 && PRO_CANDLES_TF===tf) live=PRO_CANDLES;
+  if(live) live=closedOnly(live,tf);
+
   // Only H1/H4/D1 have saved history; M15/M30 live on the live candles alone,
   // otherwise the gate would wait on dead CORS proxies and freeze the panel.
   const HIST_TFS=['H1','H4','D1'];
   if(!(live && !HIST_TFS.includes(tf))){
     try{ const h=await withTimeout(loadHistory(symbol,tf),8000,null); if(h&&h.candles) hist=h.candles; }catch(e){}
   }
-  if(hist && hist.length>=100 && live && live.length) return {candles:alignSeries(hist,live),source:'history+live'};
+  if(hist && hist.length>=100 && live && live.length) return {candles:alignSeries(hist,live,tf),source:'history+live'};
   if(hist && hist.length>=100) return {candles:hist,source:'history'};
   if(live && live.length>=100) return {candles:live,source:'live'};
   return {candles:null,source:'none'};
