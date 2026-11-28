@@ -120,6 +120,14 @@
         <button class="secondary small" onclick="askNotifyPermission()">سماح بالإشعارات</button>
         <button class="secondary small" onclick="testNotify()">إشعار تجريبي</button>
       </div>
+      <div class="row ntfy-row">
+        <input id="ntfyTopic" dir="ltr" autocomplete="off" placeholder="topic بتاع ntfy" oninput="ntfySave()">
+        <button class="secondary small" onclick="ntfyGen()">توليد topic</button>
+        <button class="secondary small" onclick="ntfySubscribe()">اشترك على الهاتف</button>
+        <button class="small" onclick="ntfyTest()">اختبار فوري</button>
+      </div>
+      <p class="muted tiny" id="ntfyState">—</p>
+      <p class="muted tiny">إشعار فوري (ntfy) بيوصل والتطبيق مقفول — من GitHub Actions كل ~5 دقايق، بشرط السوق مفتوح والبوابة ناجحة وفرصة جديدة على آخر شمعة مقفولة. حط نفس الـtopic في إعدادات الريبو باسم NTFY_TOPIC عشان يبعتلك.</p>
     </section>
 
     <p class="muted" id="quickMsg"></p>
@@ -133,7 +141,8 @@
 </div>
 
 <script src="session.js?v=1"></script>
-<script src="app.js?v=19"></script>
-<script src="pro.js?v=29"></script>
+<script src="strategy.js?v=1"></script>
+<script src="app.js?v=20"></script>
+<script src="pro.js?v=30"></script>
 </body>
 </html>

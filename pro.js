@@ -780,6 +780,39 @@ function testNotify(){
   const r=maybeNotifyOpportunity('XAUUSD','D1',{bias:'BUY',entry:3650,stop:3620,targets:[3700,3750],rr:2.3},{test:true});
   err(r==='system'?'اتبعت إشعار تجريبي — شوفه على الهاتف.':'الإشعارات مش مسموحة، فطلع تنبيه جوه الصفحة بس. اضغط «سماح بالإشعارات».');
 }
+/* ---------- instant phone alerts via ntfy (works with the app closed) ---------- */
+var NTFY_KEY='market-ai-ntfy-topic', NTFY_SERVER='https://ntfy.sh';
+function ntfyTopic(){ try{ return (localStorage.getItem(NTFY_KEY)||'').trim(); }catch(e){ return ''; } }
+function ntfyState(){
+  const st=proEl('ntfyState'); if(!st) return;
+  st.textContent=ntfyTopic()?('هيبعت على '+ntfyTopic()+' — لازم نفس الـtopic يكون في إعدادات الريبو (NTFY_TOPIC).')
+    :'لسه مفيش topic — ولّد واحد وحطه في NTFY_TOPIC في إعدادات الريبو.';
+}
+function ntfyRender(){ const i=proEl('ntfyTopic'); if(i && i.value!==ntfyTopic()) i.value=ntfyTopic(); ntfyState(); }
+function ntfySave(){
+  const v=(proEl('ntfyTopic')?.value||'').trim().replace(/\s+/g,'-');
+  try{ v?localStorage.setItem(NTFY_KEY,v):localStorage.removeItem(NTFY_KEY); }catch(e){}
+  ntfyState();
+}
+function ntfyGen(){
+  const t='gold-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,6);
+  try{ localStorage.setItem(NTFY_KEY,t); }catch(e){}
+  ntfyRender();
+  err('topic جديد: '+t+' — حطه في GitHub → Settings → Secrets → NTFY_TOPIC، واشترك عليه من تطبيق ntfy.');
+}
+function ntfySubscribe(){
+  const t=ntfyTopic(); if(!t){ err('ولّد topic الأول.'); return; }
+  window.open(NTFY_SERVER+'/'+encodeURIComponent(t),'_blank','noopener');
+}
+async function ntfyTest(){
+  const t=ntfyTopic(); if(!t){ err('ولّد topic الأول وحطه في NTFY_TOPIC.'); return; }
+  try{
+    const r=await fetch(NTFY_SERVER+'/',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({topic:t,title:'Market AI Pro — اختبار',
+        message:'لو وصلك ده، قناة الإشعارات الفورية شغالة ✅',tags:['white_check_mark'],priority:3})});
+    err(r.ok?'اتبعت اختبار على ntfy — شوف إشعار الهاتف.':'ntfy رفض الطلب ('+r.status+')، جرب topic تاني.');
+  }catch(e){ err('مش قادر أوصل ntfy: '+e.message); }
+}
 /* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
    daily break 21:00–22:00 UTC) ---------- */
 var SESSION_ALARM=true, SESSION_TIMER=null, SESSION_LAST=null;
@@ -955,6 +988,7 @@ function proInit(){
     if(ap.on){ startAuto(ap.mins||5); registerPeriodic(720); }
   }
   renderNotifState();
+  ntfyRender();
   const alarmPref=proPrefs().alarm;
   SESSION_ALARM=!(alarmPref && alarmPref.on===false);
   tickSession();
