@@ -405,11 +405,26 @@ function alignSeries(histIn,liveIn,tf){
   scaled.forEach(c=>map.set(c.t,c));
   return [...map.values()].sort((a,b)=>a.t-b.t);
 }
+// Closed PAXG bars for one timeframe, shared by every panel that needs them.
+var LIVE_BARS={};
+function liveGoldBars(tf){
+  const hit=LIVE_BARS[tf];
+  if(hit && Date.now()-hit.at<2*60*1000) return Promise.resolve(hit.candles);
+  if(typeof fetchGoldCandles!=='function') return Promise.resolve(hit?hit.candles:null);
+  return fetchGoldCandles(tf).then(function(cs){
+    LIVE_BARS[tf]={at:Date.now(),candles:cs}; return cs;
+  }).catch(function(){ return hit?hit.candles:null; });
+}
 async function gateCandles(symbol,tf){
   let hist=null, live=null;
   // Judge gold on the raw PAXG bars: they share the saved history's basis, so the
   // calibration factor is exactly 1 and no spot tick can move the result.
-  if(symbol==='XAUUSD' && PRO_CANDLES && PRO_CANDLES.length>=120 && PRO_CANDLES_TF===tf) live=PRO_CANDLES_RAW||PRO_CANDLES;
+  // The selected timeframe reuses the snapshot already fetched; every other timeframe
+  // pulls its own closed PAXG bars, so D1/H4 are never judged on stale history alone.
+  if(symbol==='XAUUSD'){
+    if(PRO_CANDLES && PRO_CANDLES.length>=120 && PRO_CANDLES_TF===tf) live=PRO_CANDLES_RAW||PRO_CANDLES;
+    else live=await liveGoldBars(tf);
+  }
   if(live) live=closedOnly(live,tf);
 
   // Only H1/H4/D1 have saved history; M15/M30 live on the live candles alone,
@@ -499,7 +514,8 @@ function confluenceRows(symbol,force){
       if(!cs || cs.length<100) return {tf:tf,error:'شموع قليلة',source:got.source};
       const g=gateFromCandles(cs,symbol,tf,got.source), plan=strategyPlan(cs);
       return {tf:tf,bias:plan?plan.bias:'WAIT',entry:plan&&plan.entry,stop:plan&&plan.stop,
-        targets:plan&&plan.targets,pf:g.pf,trades:g.trades,pass:g.pass,bars:cs.length,at:plan&&plan.t};
+        targets:plan&&plan.targets,pf:g.pf,trades:g.trades,pass:g.pass,bars:cs.length,
+        at:plan&&plan.t,source:got.source};
     }).catch(function(e){ return {tf:tf,error:e.message}; });
   });
   return Promise.all(work).then(function(rows){
@@ -519,6 +535,13 @@ function confluenceVerdict(rows){
   if(waits===live.length) return 'مفيش إشارة على '+live.length+' فريم (WAIT) — استنى إغلاق شمعة جديدة.';
   return 'الفريمات متعارضة ('+buys+' BUY · '+sells+' SELL · '+waits+' WAIT)'+gate+' — مفيش إجماع، متدخلش.';
 }
+function confBarTime(t){
+  if(!t) return 'مفيش شمعة محسوبة';
+  const d=new Date(t*1000), sec=Math.max(0,Math.round((Date.now()-t*1000)/1000));
+  const age=sec<3600?Math.max(1,Math.round(sec/60))+'د':
+    (sec<48*3600?Math.round(sec/3600)+'س':Math.round(sec/3600/24)+'ي');
+  return 'آخر شمعة '+d.toLocaleString('ar-EG',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · قبل '+age;
+}
 function renderConfluence(rows){
   const out=proEl('confOut'), stamp=proEl('confStamp'); if(!out) return;
   if(!rows || !rows.length){
@@ -533,7 +556,8 @@ function renderConfluence(rows){
     const lv=(d.b!=='WAIT' && r.entry)?(r.tf+' · دخول '+r.entry+' · وقف '+r.stop):r.tf;
     return '<div class="conf-row" title="'+esc(lv)+'"><b class="conf-tf">'+esc(r.tf)+'</b>'+
       '<b class="rec-dir '+d.cls+'">'+esc(d.b)+'</b>'+
-      '<span class="conf-gate '+(r.pass?'ok':'bad')+'">'+(r.pass?'PF '+esc(r.pf)+' ✅':'PF '+esc(r.pf)+' ⛔')+'</span></div>';
+      '<span class="conf-gate '+(r.pass?'ok':'bad')+'">'+(r.pass?'PF '+esc(r.pf)+' ✅':'PF '+esc(r.pf)+' ⛔')+'</span>'+
+      '<i class="conf-at">'+esc(confBarTime(r.at))+(r.source==='history'?' · من التاريخ المحفوظ':'')+'</i></div>';
   }).join('')+'<p class="conf-note">'+esc(confluenceVerdict(rows))+'</p>';
   if(stamp) stamp.textContent=rows.filter(r=>!r.error).length+'/'+rows.length+' فريم';
 }
