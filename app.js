@@ -272,12 +272,11 @@ async function loadHistory(symbol, tf){
   if(HISTORY_CACHE[key]) return HISTORY_CACHE[key];
   let raw=null;
   try{ raw=await getJSON('data/history/'+symbol+'.json',25000); }catch(e){}
-  const toC=arr=>arr.map(a=>({t:a[0],o:a[1],h:a[2],l:a[3],c:a[4]}));
   let cs=[], source='history';
   if(raw){
     // Prefer a native H4 series (Binance grid) and only resample when it is missing.
-    if(raw[tf] && raw[tf].length) cs=toC(raw[tf]);
-    else if(tf==='H4' && raw.H1 && raw.H1.length) cs=resample(toC(raw.H1),4);
+    cs=HistoryData.candles(raw,tf);
+    if(!cs.length && tf==='H4') cs=resample(HistoryData.candles(raw,'H1'),4);
   }
   if(cs.length<120){
     try{ cs=await fetchCandles(symbol,tf); source='live'; }catch(e){}

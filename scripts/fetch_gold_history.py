@@ -20,6 +20,7 @@ ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "data", "history", "XAUUSD.json")
 PAIR = "PAXGUSDT"
 TF = {"H1": "1h", "H4": "4h", "D1": "1d"}
+STEPS = {"H1": 3600, "H4": 14400, "D1": 86400}
 LIMIT = 1000          # Binance max klines per request
 SLEEP = 0.12
 # PAXGUSDT started trading on 2020-09-04; stopping there avoids empty responses.
@@ -73,20 +74,40 @@ def compact(rows, now_ms):
     return out
 
 
+def encode_series(bars, step):
+    """v2 layout: integer cents in one delta stream, timestamps on the step grid
+    with a skip list for gaps — same rules as scripts/compact_history.js."""
+    px, skip, prev, prev_t = [], [], 0, 0
+    for i, row in enumerate(bars):
+        t = int(row[0])
+        if i:
+            dt = t - prev_t
+            if dt != step:
+                skip.append([i, dt])
+        prev_t = t
+        for v in row[1:5]:
+            cents = int(round(float(v) * 100))
+            px.append(cents - prev)
+            prev = cents
+    return {"t0": int(bars[0][0]) if bars else 0, "n": len(bars),
+            "step": step, "skip": skip, "px": px}
+
+
 def main():
     now = int(time.time() * 1000)
     entry = {
+        "v": 2,
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "symbol": "XAUUSD",
         "source": "Binance PAXGUSDT klines (Binance grid: D1 00:00 UTC, H4 00/04/08/12/16/20 UTC)",
-        "format": "[timestamp_seconds, open, high, low, close]",
+        "series": {},
     }
     for tf, iv in TF.items():
-        rows = fetch_all(iv, now)
-        entry[tf] = compact(rows, now)
-        print(f"{tf}: {len(entry[tf])} bars"
-              + (f" | {datetime.datetime.utcfromtimestamp(entry[tf][0][0])} -> "
-                 f"{datetime.datetime.utcfromtimestamp(entry[tf][-1][0])}" if entry[tf] else ""))
+        bars = compact(fetch_all(iv, now), now)
+        entry["series"][tf] = encode_series(bars, STEPS[tf])
+        print(f"{tf}: {len(bars)} bars"
+              + (f" | {datetime.datetime.utcfromtimestamp(bars[0][0])} -> "
+                 f"{datetime.datetime.utcfromtimestamp(bars[-1][0])}" if bars else ""))
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(entry, f, ensure_ascii=False, separators=(",", ":"))
     print(f"wrote {OUT} ({os.path.getsize(OUT)/1024/1024:.2f} MB)")

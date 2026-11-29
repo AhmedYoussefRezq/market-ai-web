@@ -6,6 +6,7 @@
 const fs = require('fs'), path = require('path');
 const { sessionStateAt, marketBars } = require('../session.js');
 const { strategySignal, gateVerdict, atrLookup, STRAT } = require('../strategy.js');
+const { candles: historyBars } = require('../history.js');
 
 const ROOT = path.join(__dirname, '..');
 const TF = (process.env.ALERT_TF || 'D1').toUpperCase();
@@ -25,7 +26,7 @@ async function liveCandles() {
 
 function historyCandles() {
   const d = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/history/XAUUSD.json'), 'utf8'));
-  return (d[TF] || []).map(a => ({ t: a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4] }));
+  return historyBars(d, TF);
 }
 
 // Saved history and live candles share the Binance grid and the same PAXG basis,

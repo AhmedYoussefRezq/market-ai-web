@@ -12,11 +12,12 @@ const ROOT = path.join(__dirname, '..');
 const { marketBars, sessionStateAt } = require(path.join(ROOT, 'session.js'));
 const { STRAT, backtest, stratStats, atrLookup, strategyPlan, strategySignal } =
   require(path.join(ROOT, 'strategy.js'));
+const { candles: historyBars } = require(path.join(ROOT, 'history.js'));
 
 const HIST = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/history/XAUUSD.json'), 'utf8'));
 const TFS = ['D1', 'H4', 'H1'];
 const RR = STRAT.tp / STRAT.sl;
-const toC = a => ({ t: +a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4] });
+
 
 let failed = 0, passed = 0;
 function check(ok, msg) {
@@ -27,7 +28,7 @@ function check(ok, msg) {
 }
 
 for (const tf of TFS) {
-  const full = (HIST[tf] || []).map(toC).filter(c => [c.o, c.h, c.l, c.c].every(isFinite));
+  const full = historyBars(HIST, tf).filter(c => [c.o, c.h, c.l, c.c].every(isFinite));
   console.log(`\n${tf}: ${full.length} saved bars`);
   if (!full.length) { check(false, `${tf}: no saved candles`); continue; }
 
