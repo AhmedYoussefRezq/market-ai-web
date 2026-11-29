@@ -320,9 +320,9 @@ function paintCtxChart(cs){
   const w=300,hgt=70,pad=4;
   const line=a=>a.map((v,i)=>((pad+i*(w-2*pad)/(a.length-1)).toFixed(1)+','+(pad+(max-v)*(hgt-2*pad)/span).toFixed(1))).join(' ');
   box.innerHTML='<svg viewBox="0 0 '+w+' '+hgt+'" preserveAspectRatio="none">'+
-    '<polyline points="'+line(cl)+'" fill="none" stroke="#2962ff" stroke-width="1.6"/>'+
-    '<polyline points="'+line(e20)+'" fill="none" stroke="#089981" stroke-width="1" opacity=".8"/>'+
-    '<polyline points="'+line(e50)+'" fill="none" stroke="#787b86" stroke-width="1" opacity=".8"/>'+
+    '<polyline points="'+line(cl)+'" fill="none" stroke="#6c8cff" stroke-width="1.7"/>'+
+    '<polyline points="'+line(e20)+'" fill="none" stroke="#2bd9a8" stroke-width="1.1" opacity=".85"/>'+
+    '<polyline points="'+line(e50)+'" fill="none" stroke="#8c96ae" stroke-width="1" opacity=".7"/>'+
     '</svg>';
 }
 function drawCtxChart(symbol,tf){
