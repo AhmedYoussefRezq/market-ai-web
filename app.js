@@ -543,11 +543,55 @@ async function fetchGoldCandles(interval='H1'){
     .filter(c=>isFinite(c.c)&&isFinite(c.o)&&isFinite(c.h)&&isFinite(c.l)&&c.h>=c.l);
 }
 
+// Gold-api drifts dollars away from the broker feed (it showed 3698 while every
+// dealer quoted 3675), so the live quote comes from TradingView's public scanner:
+// real XAUUSD bid/ask from the dealer feeds, CORS-open, same endpoint as the macro board.
+const GOLD_SPOT_FEEDS = ['FX_IDC:XAUUSD','OANDA:XAUUSD','FOREXCOM:XAUUSD','TVC:GOLD'];
+var GOLD_SPOT_CACHE = {at:0, price:null, source:null};
+var GOLD_SPOT_SOURCE = null;
+async function fetchGoldDealer(){
+  if(GOLD_SPOT_CACHE.price && Date.now()-GOLD_SPOT_CACHE.at < 10000) return GOLD_SPOT_CACHE;
+  const ac = typeof AbortController==='function' ? new AbortController() : null;
+  const timer = ac ? setTimeout(()=>ac.abort(), 4500) : null;
+  try{
+    const body={symbols:{tickers:GOLD_SPOT_FEEDS,query:{types:[]}},
+      columns:['close','bid','ask','update_time']};
+    const r=await fetch('https://scanner.tradingview.com/global/scan',
+      {method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body),cache:'no-store',
+       signal:ac?ac.signal:undefined});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d=await r.json(), rows={};
+    (d.data||[]).forEach(row=>{ rows[row.s]=row.d; });
+    for(const tid of GOLD_SPOT_FEEDS){
+      const row=rows[tid]; if(!row) continue;
+      const close=Number(row[0]), bid=Number(row[1]), ask=Number(row[2]);
+      // Mid of a real two-sided quote beats the last trade; close is the fallback.
+      const p = isFinite(bid)&&isFinite(ask)&&bid>0&&ask>bid ? (bid+ask)/2 : close;
+      if(isFinite(p) && p>0){
+        GOLD_SPOT_CACHE={at:Date.now(),price:+p.toFixed(2),source:tid};
+        return GOLD_SPOT_CACHE;
+      }
+    }
+    return null;
+  }catch(e){ return null; }
+  finally{ if(timer) clearTimeout(timer); }
+}
 async function fetchGoldSpot(){
+  const dealer = await fetchGoldDealer();
+  if(dealer && dealer.price){
+    GOLD_SPOT_SOURCE = dealer.source;
+    return dealer.price;
+  }
+  // A dealer quote that is a minute old still beats a spot feed that is 25 dollars off.
+  if(GOLD_SPOT_CACHE.price){
+    GOLD_SPOT_SOURCE = GOLD_SPOT_CACHE.source+' (كاش)';
+    return GOLD_SPOT_CACHE.price;
+  }
   try{
     const d = await getJSON('https://api.gold-api.com/price/XAU', 6000);
     const p = Number(d.price);
-    return isFinite(p) && p>0 ? p : null;
+    if(isFinite(p) && p>0){ GOLD_SPOT_SOURCE = 'gold-api'; return p; }
+    return null;
   }catch(e){ return null; }
 }
 
@@ -605,11 +649,12 @@ async function liveGoldSnapshot(interval='H1'){
   last.h = Math.max(last.h, price);
   last.l = Math.min(last.l, price);
   const warnings = [];
-  if(!spot) warnings.push('سعر gold-api مش متاح — السعر المعروض من Binance PAXG');
+  if(!spot) warnings.push('مصادر السعر الفوري مش متاحة — السعر المعروض من Binance PAXG');
+  const spotLabel = GOLD_SPOT_SOURCE==='gold-api' ? 'gold-api' : (GOLD_SPOT_SOURCE?('XAUUSD فوري · '+GOLD_SPOT_SOURCE):'PAXG');
   return {
     symbol:'XAUUSD', label:SYMBOLS.XAUUSD.label, interval,
     generated_at:new Date().toISOString().slice(0,19),
-    live:true, source:'Binance PAXG/USDT + gold-api spot', basis_pct:GOLD_BASIS,
+    live:true, source:'Binance PAXG/USDT + '+spotLabel, spot_source:GOLD_SPOT_SOURCE, basis_pct:GOLD_BASIS,
     as_of:new Date().toISOString(),
     indicators:indicators(cs),
     recent_candles:cs.slice(-16).map(c=>({t:new Date(c.t*1000).toISOString().slice(0,16).replace('T',' '),

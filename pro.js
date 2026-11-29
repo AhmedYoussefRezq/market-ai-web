@@ -251,7 +251,7 @@ async function buildProContext(withBasics=true){
       if(livePrice!==null) warnings.push('سعر لحظي: '+livePrice);
     }
     ctx.market={label:snap.label||SYMBOLS[symbol]?.label,source_snapshot:snap.generated_at,
-      source:snap.live?'live':'snapshot',basis_pct:snap.basis_pct??null,
+      source:snap.live?'live':'snapshot',basis_pct:snap.basis_pct??null,spot_source:snap.spot_source||null,
       as_of:snap.as_of||snap.generated_at||null,
       price:snap.live?i.last:(livePrice!==null?livePrice:i.last),last:snap.live?i.last:(livePrice!==null?livePrice:i.last),
       snapshot_price:i.last,change_pct:i.change_pct,
