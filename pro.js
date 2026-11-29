@@ -283,9 +283,15 @@ async function buildProContext(withBasics=true){
     // The rules engine's own read on the same closed bars, so the model argues with it
     // instead of inventing a direction that contradicts the backtested setup.
     const plan=(typeof strategyPlan==='function')?planFor(GATE_CANDLES):null;
+    // The rules run on the raw PAXG bars; the levels the model must quote are the
+    // broker levels, so shift them onto the live quote basis (ATR/RSI are unchanged).
+    const bf=(ctx.market&&isFinite(ctx.market.basis_pct))?1+ctx.market.basis_pct/100:1;
+    const lvl=v=>(v==null?null:+(v*bf).toFixed(2));
     if(plan) ctx.strategy_signal={source:'rules',symbol,timeframe:interval,bias:plan.bias,
-      entry:plan.entry,stop:plan.stop,targets:plan.targets,rr:plan.rr,atr:plan.atr,rsi:plan.rsi,
-      bar:plan.t?new Date(plan.t*1000).toISOString():null,basis:'closed bars only'};
+      entry:lvl(plan.entry),stop:lvl(plan.stop),targets:plan.targets?plan.targets.map(lvl):plan.targets,
+      rr:plan.rr,atr:plan.atr,rsi:plan.rsi,close:lvl(plan.close),
+      bar:plan.t?new Date(plan.t*1000).toISOString():null,basis:'closed bars, calibrated to the live quote',
+      basis_pct:bf===1?null:+((bf-1)*100).toFixed(3)};
   }catch(e){}
 
   // Real internet search attached to the context the AI sees.
@@ -364,6 +370,7 @@ async function refreshContext(quiet){
     }
     const ind=proEl('ctxInd');
     if(ind) ind.innerHTML=renderIndicators(shown, ageLabel(shown.as_of||shown.indicators_as_of||shown.source_snapshot)).replace(/undefined/g,'-');
+    renderTickLine();
     renderMacro(shown.macro);
     renderGate(PRO_CTX.quality_gate||null);
     renderRules();
@@ -372,6 +379,38 @@ async function refreshContext(quiet){
     drawCtxChart(PRO_CTX.instrument,PRO_CTX.timeframe);
   }catch(e){ if(stamp) stamp.textContent='خطأ في تحديث السياق: '+e.message; }
   finally{ if(!quiet && btn) btn.disabled=false; }
+}
+/* ---------- live tick line (dealer quote anchored, PAXG trades fill the seconds) ---------- */
+var TICK_TIMER=null;
+function renderTickLine(){
+  const box=proEl('liveTick'); if(!box) return;
+  const t=(typeof GOLD_TICK!=='undefined')?GOLD_TICK:null;
+  const price=t&&t.price?t.price:null;
+  if(!price){ box.innerHTML='<span class="muted tiny">السعر اللحظي بيتحمّل…</span>'; return; }
+  const age=t&&t.at?Math.max(0,Math.round((Date.now()-t.at)/1000)):null;
+  const fresh=age!==null&&age<=6;
+  const parts=['<b class="tk-px">'+esc(fmt(price))+'</b>',
+    '<span class="tk-chip'+(fresh?' live':'')+'">'+((fresh)?'حي · كل ٣ ثواني':'فيد البروكر')+'</span>'];
+  if(t&&t.bid&&t.ask) parts.push('<span class="tk-ba">bid '+esc(fmt(t.bid))+' · ask '+esc(fmt(t.ask))+'</span>');
+  if(t&&t.spread) parts.push('<span class="tk-ba">سبريد '+esc(t.spread)+'</span>');
+  const src=(typeof GOLD_SPOT_SOURCE!=='undefined'&&GOLD_SPOT_SOURCE)?GOLD_SPOT_SOURCE:null;
+  if(src) parts.push('<span class="tk-ba">'+esc(String(src).replace(/_/g,' '))+'</span>');
+  if(age!==null) parts.push('<span class="tk-age"><i class="tk-dot'+(age<=5?' on':'')+'"></i>'
+    +(age<2?'دلوقتي':age+'ث')+'</span>');
+  box.innerHTML=parts.join('');
+}
+var TICK_TICKS=0;
+function startTickLine(){
+  if(TICK_TIMER) clearInterval(TICK_TIMER);
+  TICK_TIMER=setInterval(async function(){
+    if(document.hidden) return;
+    if((proEl('proSymbol')?.value||'XAUUSD')!=='XAUUSD'){ renderTickLine(); return; }
+    // Re-read the broker quote every third beat (~3s) and repaint the age each beat.
+    if(TICK_TICKS++ % 3 === 0 && typeof refreshGoldTick==='function'){
+      try{ await refreshGoldTick(); }catch(e){}
+    }
+    renderTickLine();
+  },1000);
 }
 /* Live gold ticker: refreshes price/indicators every 15s while the page is visible. */
 var LIVE_TIMER=null;
@@ -542,9 +581,13 @@ function renderRules(){
     return;
   }
   const d=rulesBias(plan.bias), rows=[['الاتجاه','<b class="rec-dir '+d.cls+'">'+esc(d.b)+'</b>']];
+  // Levels come from the raw PAXG bars; quote them on the live broker basis so they
+  // can be placed at the price the user sees. ATR/RSI stay exactly as backtested.
+  const bf=(PRO_CTX&&PRO_CTX.market&&isFinite(PRO_CTX.market.basis_pct))?1+PRO_CTX.market.basis_pct/100:1;
+  const onBasis=v=>(v==null?null:v*bf);
   if(d.b!=='WAIT'){
-    rows.push(['الدخول',esc(fmt(plan.entry))],['الوقف',esc(fmt(plan.stop))],
-      ['الهدف',esc((plan.targets||[]).map(fmt).join(' / '))],['R:R',esc(fmt(plan.rr))]);
+    rows.push(['الدخول',esc(fmt(onBasis(plan.entry)))],['الوقف',esc(fmt(onBasis(plan.stop)))],
+      ['الهدف',esc((plan.targets||[]).map(v=>fmt(onBasis(v))).join(' / '))],['R:R',esc(fmt(plan.rr))]);
   }
   rows.push(['ATR14',esc(fmt(plan.atr))],['RSI14',esc(fmt(plan.rsi))]);
   out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
@@ -552,6 +595,7 @@ function renderRules(){
       ? 'مفيش كروس جديد على آخر شمعة مقفولة — محتاج RSI يعدّي 50 مع اتجاه EMA20/EMA50.'
       : 'من إغلاق آخر شمعة مقفولة: وقف '+STRAT.sl+'×ATR وهدف '+STRAT.tp+'×ATR — نفس قواعد الباكتيست.')+
       (plan.fast!==plan.slow?(' · EMA20 '+(plan.fast>plan.slow?'فوق':'تحت')+' EMA50'):'')+
+      (bf!==1?' · المستويات معايَرة على سعر البروكر':'' )+
       (marketShut()?' · السوق مقفول دلوقتي، فدي آخر شمعة متاحة وهتتأكد بعد الفتح.':'')+'</p>';
   if(stamp) stamp.textContent=plan.t?new Date(plan.t*1000).toLocaleString('ar-EG',
     {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
@@ -711,10 +755,21 @@ function renderRec(r){
   const dir=String(r.bias||'WAIT').toUpperCase();
   const cls=['BUY','SELL','WAIT'].includes(dir)?dir.toLowerCase():'wait';
   const targets=Array.isArray(r.targets)?r.targets.join(' / '):fmt(r.targets);
+  // The merge: what the backtested rules say on the same closed bars vs the model.
+  const plan=planFor(GATE_CANDLES);
+  const tech=String((plan&&plan.bias)||'WAIT').toUpperCase();
+  const ai=dir;
+  const techCls=['BUY','SELL'].includes(tech)?tech.toLowerCase():'wait';
+  const same=tech===ai && ['BUY','SELL'].includes(ai);
+  const merge=same?'متطابقين ✅':((tech==='WAIT'||ai==='WAIT')?'رأي واحد بس':'متعارضين ⚠️');
+  const mergeCls=same?'ok':((tech==='WAIT'||ai==='WAIT')?'part':'bad');
   out.innerHTML=[
     ['الاتجاه','<b class="rec-dir '+cls+'">'+esc(dir)+'</b>'],
     ['الدخول',esc(fmt(r.entry))],['الوقف',esc(fmt(r.stop))],['الهدف',esc(targets)],
-    ['R:R',esc(fmt(r.rr))]
+    ['R:R',esc(fmt(r.rr))],
+    ['التحليل الفني','<b class="rec-dir '+techCls+'">'+esc(tech)+'</b>'],
+    ['رأي الـAI','<b class="rec-dir '+cls+'">'+esc(ai)+'</b>'],
+    ['الدمج','<b class="rec-merge '+mergeCls+'">'+esc(merge)+'</b>']
   ].map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
     '<p class="rec-note">'+esc(fmt(r.conditions||r.wait_conditions))+' · '+esc(fmt(r.risk||r.risk_note))+
       (r.symbol?(' · '+esc(r.symbol)+' / '+esc(r.tf||'')):'')+'</p>';
@@ -1264,5 +1319,7 @@ function proInit(){
   ensureGate();
   refreshContext();
   startLiveTicker();
+  renderTickLine();
+  startTickLine();
 }
 proInit();

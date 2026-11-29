@@ -550,7 +550,7 @@ const GOLD_SPOT_FEEDS = ['FX_IDC:XAUUSD','OANDA:XAUUSD','FOREXCOM:XAUUSD','TVC:G
 var GOLD_SPOT_CACHE = {at:0, price:null, source:null};
 var GOLD_SPOT_SOURCE = null;
 async function fetchGoldDealer(){
-  if(GOLD_SPOT_CACHE.price && Date.now()-GOLD_SPOT_CACHE.at < 10000) return GOLD_SPOT_CACHE;
+  if(GOLD_SPOT_CACHE.price && Date.now()-GOLD_SPOT_CACHE.at < 2500) return GOLD_SPOT_CACHE;
   const ac = typeof AbortController==='function' ? new AbortController() : null;
   const timer = ac ? setTimeout(()=>ac.abort(), 4500) : null;
   try{
@@ -568,7 +568,8 @@ async function fetchGoldDealer(){
       // Mid of a real two-sided quote beats the last trade; close is the fallback.
       const p = isFinite(bid)&&isFinite(ask)&&bid>0&&ask>bid ? (bid+ask)/2 : close;
       if(isFinite(p) && p>0){
-        GOLD_SPOT_CACHE={at:Date.now(),price:+p.toFixed(2),source:tid};
+        GOLD_SPOT_CACHE={at:Date.now(),price:+p.toFixed(2),source:tid,
+          bid:isFinite(bid)&&bid>0?+bid.toFixed(2):null, ask:isFinite(ask)&&ask>0?+ask.toFixed(2):null};
         return GOLD_SPOT_CACHE;
       }
     }
@@ -593,6 +594,21 @@ async function fetchGoldSpot(){
     if(isFinite(p) && p>0){ GOLD_SPOT_SOURCE = 'gold-api'; return p; }
     return null;
   }catch(e){ return null; }
+}
+
+/* ---------- ticking price ---------- */
+// One live layer on top of the dealer quote: the page re-reads the broker quote every
+// few seconds (bid/ask included) instead of trusting a socket that can go silent.
+// Everything here is cloud-only — no computer needs to be running.
+var GOLD_TICK = {price:null, at:0, source:null, bid:null, ask:null, stream:false, spread:null};
+async function refreshGoldTick(){
+  const q = await fetchGoldDealer();
+  if(!q || !q.price) return null;
+  GOLD_TICK = {price:q.price, at:q.at||Date.now(), source:q.source,
+    bid:q.bid||null, ask:q.ask||null, stream:false,
+    spread:(q.bid&&q.ask)?+((q.ask-q.bid)*(q.price>1000?100:10000)).toFixed(0):null};
+  GOLD_SPOT_SOURCE = q.source;
+  return q;
 }
 
 /* Live macro board (DXY, US10Y, VIX, S&P 500) — TradingView public scanner, CORS-open. */
