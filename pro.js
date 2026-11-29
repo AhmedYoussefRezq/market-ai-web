@@ -30,6 +30,9 @@ function proEl(id){ return document.getElementById(id); }
 var PRO_LIVE_CHART=null;
 var PRO_CANDLES=null, PRO_CANDLES_RAW=null, PRO_CANDLES_TF=null;
 var GATE_CACHE={key:'',at:0,data:null};
+// One gate run per instrument/timeframe: the first paint, the live ticker and the AI
+// context all wait on the same promise instead of downloading the history again.
+var GATE_INFLIGHT=null;
 // The exact closed candles the last gate ran on — the rules signal is drawn from them.
 var GATE_CANDLES=null;
 function proPrefs(){
@@ -332,17 +335,36 @@ async function refreshContext(quiet){
   const btn=proEl('ctxBtn'), stamp=proEl('ctxStamp');
   if(btn && !quiet) btn.disabled=true;
   if(stamp && !quiet) stamp.textContent='جاري سحب بيانات السوق...';
+  // The history file is the heavy download: start it before the live snapshot so the
+  // gate lands as soon as its bytes arrive instead of queueing behind the ticker.
+  const gateReady=ensureGate();
+  // The verdict is independent of the AI context: show it the moment it is computed
+  // instead of waiting for the news search and macro snapshot to finish.
+  gateReady.then(function(g){ renderGate(g); renderRules(); }).catch(function(){});
   try{
-    PRO_CTX=await buildProContext(!quiet); PRO_CTX_AT=Date.now();
+    PRO_CTX=await buildProContext(!quiet); await gateReady; PRO_CTX_AT=Date.now();
     const m=PRO_CTX.market||{};
+    // A failed fetch must not blank the panel: keep the last good numbers and say so.
+    if(m.error || !isFinite(Number(m.price))){
+      const last=ctxLastLoad();
+      if(last && last.market && isFinite(Number(last.market.price))){
+        PRO_CTX.market=Object.assign({},last.market,{stale:true,stale_at:last.saved_at,error:null});
+      }
+    }else{
+      ctxLastSave(m);
+    }
+    const shown=PRO_CTX.market||{};
     if(stamp){
       const t=new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-      stamp.innerHTML=(m.source==='live'?'<span class="live-dot"></span>لحظي ':'')+
-        esc(PRO_CTX.instrument||'')+' / '+esc(PRO_CTX.timeframe||'')+' · '+esc(t)+(m.error?' · '+esc(m.error):'');
+      stamp.innerHTML=(shown.stale?'<span class="stale-dot"></span>'
+          :shown.source==='live'?'<span class="live-dot"></span>':'')+
+        esc(PRO_CTX.instrument||'')+' / '+esc(PRO_CTX.timeframe||'')+' · '+esc(t)+
+        (shown.stale?(' · آخر بيانات محفوظة '+(ageLabel(shown.stale_at)==='الآن'?'قبل لحظات':esc(ageLabel(shown.stale_at))))
+          :(m.error?' · '+esc(m.error):''));
     }
     const ind=proEl('ctxInd');
-    if(ind) ind.innerHTML=renderIndicators(m, ageLabel(m.as_of||m.indicators_as_of||m.source_snapshot)).replace(/undefined/g,'-');
-    renderMacro(m.macro);
+    if(ind) ind.innerHTML=renderIndicators(shown, ageLabel(shown.as_of||shown.indicators_as_of||shown.source_snapshot)).replace(/undefined/g,'-');
+    renderMacro(shown.macro);
     renderGate(PRO_CTX.quality_gate||null);
     renderRules();
     confluenceRows(PRO_CTX.instrument||'XAUUSD',!quiet).then(renderConfluence).catch(()=>{});
@@ -432,19 +454,19 @@ function liveGoldBars(tf){
 }
 async function gateCandles(symbol,tf){
   let hist=null, live=null;
-  // Judge gold on the raw PAXG bars: they share the saved history's basis, so the
-  // calibration factor is exactly 1 and no spot tick can move the result.
-  // The selected timeframe reuses the snapshot already fetched; every other timeframe
-  // pulls its own closed PAXG bars, so D1/H4 are never judged on stale history alone.
-  if(symbol==='XAUUSD') live=await liveGoldBars(tf);
-  if(live) live=closedOnly(snapTime(live,tf),tf);
-
   // Only H1/H4/D1 have saved history; M15/M30 live on the live candles alone,
   // otherwise the gate would wait on dead CORS proxies and freeze the panel.
   const HIST_TFS=['H1','H4','D1'];
-  if(!(live && !HIST_TFS.includes(tf))){
-    try{ const h=await withTimeout(loadHistory(symbol,tf),8000,null); if(h&&h.candles) hist=h.candles; }catch(e){}
-  }
+  // Judge gold on the raw PAXG bars (same basis as the saved file, so the calibration
+  // factor is exactly 1). Both legs leave together: the saved file is the heavy
+  // download and must never queue behind the live candles.
+  const histP=(!HIST_TFS.includes(tf) && symbol==='XAUUSD')?Promise.resolve(null)
+    :withTimeout(loadHistory(symbol,tf),8000,null).catch(()=>null);
+  const liveP=(symbol==='XAUUSD')?liveGoldBars(tf).catch(()=>null):Promise.resolve(null);
+  const legs=await Promise.all([histP,liveP]);
+  if(legs[0]&&legs[0].candles) hist=legs[0].candles;
+  live=legs[1]||null;
+  if(live) live=closedOnly(snapTime(live,tf),tf);
   // loadHistory can fall back to a live fetch, so the history leg is filtered here too.
   if(hist) hist=closedOnly(snapTime(hist,tf),tf);
   if(hist && hist.length>=100 && live && live.length) return {candles:mergeSeries(hist,live),source:'history+live'};
@@ -456,6 +478,14 @@ async function ensureGate(){
   const symbol=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H1';
   const key=symbol+':'+tf;
   if(GATE_CACHE.key===key && Date.now()-GATE_CACHE.at<10*60*1000) return GATE_CACHE.data;
+  if(GATE_INFLIGHT && GATE_INFLIGHT.key===key) return GATE_INFLIGHT.p;
+  const p=runGate(symbol,tf,key).finally(function(){
+    if(GATE_INFLIGHT && GATE_INFLIGHT.p===p) GATE_INFLIGHT=null;
+  });
+  GATE_INFLIGHT={key:key,p:p};
+  return p;
+}
+async function runGate(symbol,tf,key){
   const got=await gateCandles(symbol,tf);
   GATE_CANDLES=(got.candles && got.candles.length>=100)?got.candles:null;
   if(!got.candles || got.candles.length<100){
@@ -475,13 +505,24 @@ async function ensureGate(){
   }catch(e){}
   return g;
 }
+var CTX_LAST_KEY='market-ai-ctx-last-v1';
+function ctxLastSave(market){
+  try{ localStorage.setItem(CTX_LAST_KEY,JSON.stringify({saved_at:new Date().toISOString(),market:market})); }catch(e){}
+}
+function ctxLastLoad(){ try{ return JSON.parse(localStorage.getItem(CTX_LAST_KEY)||'null'); }catch(e){ return null; } }
 function renderGate(g){
   const box=proEl('ctxGate'); if(!box) return;
-  if(!g){ box.className='gate'; box.innerHTML=''; return; }
+  // A context without a verdict must not erase the one already on screen.
+  if(!g){ if(GATE_CACHE.data) return; box.className='gate'; box.innerHTML=''; return; }
   box.className='gate '+(g.pass?'ok':'bad');
+  // When the first real verdict landed — handy for measuring the boot path.
+  if(!document.documentElement.dataset.gateReadyAt && !g.error)
+    document.documentElement.dataset.gateReadyAt=String(Math.round(performance.now()));
+  const src=g.source==='history+live'?'حي + محفوظ':g.source==='live'?'حي':g.source==='history'?'محفوظ':'';
   box.innerHTML='<b>بوابة الباكتيست</b> · '+(g.pass?'مقبول ✅':'مرفوض ⛔')+
     (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة · '+
       (g.full?esc(g.bars)+' من '+esc(g.full)+' شمعة جلسة':esc(g.bars)+' شمعة')))+
+    (src?(' · <i>'+esc(src)+(g.at?' · '+esc(ageLabel(g.at)):'')+'</i>'):'')+
     (g.pass?'':(' <i>المطلوب PF ≥ '+esc(g.minPF)+' و'+esc(g.minTrades)+' صفقة</i>'));
 }
 /* ---------- rules signal card (strategy.js is the only source of the rules) ---------- */
@@ -876,7 +917,8 @@ function maybeNotifyOpportunity(sym,tf,rec,opts){
   const body=head+' · دخول '+fmt(rec.entry)+' · وقف '+fmt(rec.stop)+
     (tg&&tg!=='-'?(' · هدف '+tg):'')+(isFinite(Number(rec.rr))?(' · R:R '+fmt(rec.rr)):'');
   const system=showProNotification('فرصة دخول — '+head, body, 'market-ai-opp');
-  if(!opts.test){ try{ localStorage.setItem(OPP_KEY, JSON.stringify({k:oppFingerprint(sym,tf,rec),at:Date.now()})); }catch(e){} }
+  if(!opts.test){ try{ localStorage.setItem(OPP_KEY, JSON.stringify({k:oppFingerprint(sym,tf,rec),at:Date.now()})); }catch(e){}
+    alertMarkSent({tf:tf,bias:String(rec.bias).toUpperCase(),channel:'browser'}); }
   return system?'system':'toast';
 }
 function notifStateText(){
@@ -914,10 +956,70 @@ function testNotify(){
 /* ---------- instant phone alerts via ntfy (works with the app closed) ---------- */
 var NTFY_KEY='market-ai-ntfy-topic', NTFY_SERVER='https://ntfy.sh';
 function ntfyTopic(){ try{ return (localStorage.getItem(NTFY_KEY)||'').trim(); }catch(e){ return ''; } }
+var ALERT_LAST_KEY='market-ai-alert-last-v1';
+function alertMarkSent(rec){
+  try{ localStorage.setItem(ALERT_LAST_KEY,JSON.stringify(Object.assign({at:new Date().toISOString()},rec))); }catch(e){}
+  ntfyState();
+}
+function alertLast(){ try{ return JSON.parse(localStorage.getItem(ALERT_LAST_KEY)||'null'); }catch(e){ return null; } }
+// ntfy is a third party over the network: bounded timeout, two retries, and a 4xx
+// (bad topic) is final — retrying it would only spam.
+async function ntfyPost(payload){
+  let lastErr=null;
+  for(let attempt=0;attempt<3;attempt++){
+    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),8000);
+    try{
+      const r=await fetch(NTFY_SERVER+'/',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:ctl.signal});
+      clearTimeout(timer);
+      if(r.ok) return {ok:true,status:r.status};
+      lastErr='HTTP '+r.status;
+      if(r.status<500) return {ok:false,status:r.status,error:lastErr};
+    }catch(e){
+      clearTimeout(timer);
+      lastErr=e.name==='AbortError'?'مهلة 8 ثواني':(e.message||'شبكة');
+    }
+    await new Promise(res=>setTimeout(res,600*(attempt+1)));
+  }
+  return {ok:false,error:lastErr};
+}
+/* The Actions alert runs every 5 minutes, so a run older than 30 minutes means the
+   phone channel is down even when the page itself looks healthy. */
+var WF_KEY='market-ai-wf-v1';
+var WF_URL='https://api.github.com/repos/AhmedYoussefRezq/market-ai-web/actions/workflows/gold-alert.yml/runs?per_page=1';
+async function workflowStatus(force){
+  let hit=null; try{ hit=JSON.parse(localStorage.getItem(WF_KEY)||'null'); }catch(e){}
+  if(!force && hit && Date.now()-(hit.fetched_at||0)<5*60*1000) return hit;
+  try{
+    const r=await fetch(WF_URL,{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d=await r.json(), run=(d.workflow_runs||[])[0]||{};
+    hit={fetched_at:Date.now(),at:run.run_started_at||run.created_at||null,
+      status:run.status||null,conclusion:run.conclusion||null,url:run.html_url||null};
+  }catch(e){ hit={fetched_at:Date.now(),error:(e&&e.message)||'فشل'} }
+  try{ localStorage.setItem(WF_KEY,JSON.stringify(hit)); }catch(e){}
+  return hit;
+}
+function wfState(){
+  const box=proEl('wfState'); if(!box) return;
+  workflowStatus(false).then(function(w){
+    if(w.error){ box.className='muted tiny'; box.textContent='حالة الوركفلو: مش قادر أقرأها ('+w.error+').'; return; }
+    const mins=w.at?Math.round((Date.now()-Date.parse(w.at))/60000):null;
+    const stale=mins===null||mins>30;
+    box.className='tiny '+(stale?'wf-stale':'muted');
+    box.textContent='آخر تشغيل للوركفلو: '+(mins===null?'—':('قبل '+mins+' دقيقة'))+
+      ' · '+(w.conclusion||w.status||'—')+
+      (stale?' — المفروض كل 5 دقايق، فدي إشارة إن القناة واقفة.':'');
+  });
+}
 function ntfyState(){
   const st=proEl('ntfyState'); if(!st) return;
-  st.textContent=ntfyTopic()?('هيبعت على '+ntfyTopic()+' — لازم نفس الـtopic يكون في إعدادات الريبو (NTFY_TOPIC).')
-    :'لسه مفيش topic — ولّد واحد وحطه في NTFY_TOPIC في إعدادات الريبو.';
+  const parts=[ntfyTopic()?('هيبعت على '+ntfyTopic()+' — لازم نفس الـtopic يكون في إعدادات الريبو (NTFY_TOPIC).')
+    :'لسه مفيش topic — ولّد واحد وحطه في NTFY_TOPIC في إعدادات الريبو.'];
+  const last=alertLast();
+  if(last) parts.push('آخر تنبيه: '+ageLabel(last.at)+(last.tf?(' · '+last.tf+' '+last.bias):'')+(last.test?' · تجريبي':''));
+  st.textContent=parts.join(' ');
+  wfState();
 }
 function ntfyRender(){ const i=proEl('ntfyTopic'); if(i && i.value!==ntfyTopic()) i.value=ntfyTopic(); ntfyState(); }
 function ntfySave(){
@@ -937,12 +1039,14 @@ function ntfySubscribe(){
 }
 async function ntfyTest(){
   const t=ntfyTopic(); if(!t){ err('ولّد topic الأول وحطه في NTFY_TOPIC.'); return; }
-  try{
-    const r=await fetch(NTFY_SERVER+'/',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({topic:t,title:'Market AI Pro — اختبار',
-        message:'لو وصلك ده، قناة الإشعارات الفورية شغالة ✅',tags:['white_check_mark'],priority:3})});
-    err(r.ok?'اتبعت اختبار على ntfy — شوف إشعار الهاتف.':'ntfy رفض الطلب ('+r.status+')، جرب topic تاني.');
-  }catch(e){ err('مش قادر أوصل ntfy: '+e.message); }
+  const r=await ntfyPost({topic:t,title:'Market AI Pro — اختبار',
+    message:'لو وصلك ده، قناة الإشعارات الفورية شغالة ✅',tags:['white_check_mark'],priority:3});
+  if(r.ok){
+    alertMarkSent({tf:(proEl('proInterval')?.value||'H1'),bias:'اختبار',test:true,channel:'ntfy'});
+    err('اتبعت اختبار على ntfy — شوف إشعار الهاتف.');
+  }else{
+    err('ntfy ما ردّش بنجاح ('+(r.error||'?')+') — جرب topic تاني أو استنى شوية.');
+  }
 }
 /* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
    daily break 21:00–22:00 UTC) ---------- */
@@ -1082,6 +1186,16 @@ async function toggleAuto(){
   }
 }
 
+function renderSkeleton(){
+  const gate=proEl('ctxGate');
+  if(gate && !GATE_CACHE.data){ gate.className='gate loading'; gate.innerHTML='<b>بوابة الباكتيست</b> · بتحمّل تاريخ الذهب…'; }
+  const rules=proEl('rulesOut');
+  if(rules && !GATE_CANDLES) rules.innerHTML='<div class="skl"></div><div class="skl w70"></div><div class="skl w50"></div>';
+  const conf=proEl('confOut');
+  if(conf && !CONF.rows) conf.innerHTML='<div class="skl"></div><div class="skl w70"></div>';
+  const rs=proEl('rulesStamp'); if(rs) rs.textContent='بيتحمّل…';
+  const cs=proEl('confStamp'); if(cs) cs.textContent='بيتحمّل…';
+}
 function proInit(){
   try{ localStorage.removeItem('market-ai-pro-chat-v1'); }catch(e){}
   const sel=proEl('proSymbol');
@@ -1142,6 +1256,10 @@ function proInit(){
       refreshContext();
     });
   });
+  // Paint the shell at once, then fill it: the history download starts here so it
+  // overlaps the live snapshot instead of waiting for it.
+  renderSkeleton();
+  ensureGate();
   refreshContext();
   startLiveTicker();
 }

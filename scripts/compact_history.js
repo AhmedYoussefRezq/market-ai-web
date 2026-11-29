@@ -13,19 +13,34 @@ const { candles, decodeSeries } = require(path.join(ROOT, 'history.js'));
 
 const STEPS = { M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
 
+// Smallest number of decimals that reproduces every price exactly (gold needs 2,
+// equity/FX quotes from Yahoo carry 4).
+function precisionOf(bars) {
+  for (let p = 0; p <= 4; p++) {
+    const s = Math.pow(10, p);
+    let ok = true;
+    for (const b of bars) {
+      for (const v of [b.o, b.h, b.l, b.c]) if (Math.round(v * s) / s !== v) { ok = false; break; }
+      if (!ok) break;
+    }
+    if (ok) return p;
+  }
+  return 4;
+}
+
 function encodeSeries(bars, step) {
-  const px = [], skip = [];
+  const p = precisionOf(bars), scale = Math.pow(10, p), px = [], skip = [];
   let prev = 0, prevT = 0;
   bars.forEach((b, i) => {
     if (i) { const dt = b.t - prevT; if (dt !== step) skip.push([i, dt]); }
     prevT = b.t;
     for (const v of [b.o, b.h, b.l, b.c]) {
-      const cents = Math.round(v * 100);
-      px.push(cents - prev);
-      prev = cents;
+      const unit = Math.round(v * scale);
+      px.push(unit - prev);
+      prev = unit;
     }
   });
-  return { t0: bars.length ? bars[0].t : 0, n: bars.length, step, skip, px };
+  return { t0: bars.length ? bars[0].t : 0, n: bars.length, step, p, skip, px };
 }
 
 function pack(file) {
@@ -79,6 +94,6 @@ function main() {
     `gzip ${(before.length && gz ? gz : 0)} bytes`);
 }
 
-module.exports = { encodeSeries, pack, same };
+module.exports = { encodeSeries, pack, same, precisionOf };
 
 if (require.main === module) main();

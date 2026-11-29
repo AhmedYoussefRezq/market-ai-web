@@ -17,6 +17,13 @@ const { candles: historyBars } = require(path.join(ROOT, 'history.js'));
 const HIST = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/history/XAUUSD.json'), 'utf8'));
 const TFS = ['D1', 'H4', 'H1'];
 const RR = STRAT.tp / STRAT.sl;
+// Pinned against the saved gold file. A number moving here means the history or the
+// rules changed, which must be a deliberate, reviewed edit — not a silent drift.
+const EXPECT = {
+  D1: { full: 2283, bars: 1631, trades: 79, pf: 2.18 },
+  H4: { full: 13699, bars: 9783, trades: 450, pf: 1.37 },
+  H1: { full: 54776, bars: 37483, trades: 2118, pf: 0.82 },
+};
 
 
 let failed = 0, passed = 0;
@@ -26,6 +33,17 @@ function check(ok, msg) {
   console.log('  x ' + msg);
   return false;
 }
+
+// The file layout itself: a decoder that silently returns nothing would make every
+// number below look fine (0 bars, 0 trades) while the gate judged nothing.
+check(HIST && HIST.v === 2, 'history file is not in the v2 layout');
+for (const tf of TFS) {
+  const s = HIST.series && HIST.series[tf];
+  check(!!s && s.n > 0 && Array.isArray(s.px) && s.px.length === s.n * 4 && s.t0 > 0,
+    `${tf}: v2 series is missing or malformed`);
+}
+check(historyBars({}, 'D1').length === 0, 'decoder invented candles for an empty file');
+check(historyBars({ series: {} }, 'D1').length === 0, 'decoder invented candles for an unknown timeframe');
 
 for (const tf of TFS) {
   const full = historyBars(HIST, tf).filter(c => [c.o, c.h, c.l, c.c].every(isFinite));
@@ -80,6 +98,16 @@ for (const tf of TFS) {
   }
 
   const stats = stratStats(trades);
+  const want = EXPECT[tf];
+  check(full.length === want.full, `${tf}: saved bars ${full.length}, expected ${want.full}`);
+  check(bars.length === want.bars, `${tf}: session bars ${bars.length}, expected ${want.bars}`);
+  check(stats.trades === want.trades, `${tf}: ${stats.trades} trades, expected ${want.trades}`);
+  check(stats.profit_factor === want.pf, `${tf}: PF ${stats.profit_factor}, expected ${want.pf}`);
+  // The plan's ATR must be the full-series one: if it equals the filtered series' ATR,
+  // somebody started computing ATR after the session filter and weekend gaps leak in.
+  const filteredAtr = atrLookup(bars).get(lastT);
+  check(filteredAtr !== undefined && Math.abs(filteredAtr - plan.atr) > 0.001,
+    `${tf}: plan ATR ${plan.atr} equals the session-filtered ATR ${filteredAtr && +filteredAtr.toFixed(2)} — ATR must come from the full series`);
   console.log(`  session bars ${bars.length}/${full.length} (dropped ${full.length - bars.length})` +
     ` | trades ${stats.trades} (${buys} BUY / ${sells} SELL) | PF ${stats.profit_factor}` +
     ` | gate ${stats.trades >= STRAT.minTrades && stats.profit_factor >= STRAT.minPF ? 'pass' : 'fail'}` +

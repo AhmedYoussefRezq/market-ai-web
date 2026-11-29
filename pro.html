@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=11">
-    <link rel="stylesheet" href="pro.css?v=15">
+    <link rel="stylesheet" href="pro.css?v=17">
 </head>
 <body class="pro">
 
@@ -55,19 +55,19 @@
 
 <div class="workspace">
   <aside class="rail">
-    <section class="panel">
+    <section class="panel panel-rec">
       <div class="panel-head"><span>التوصية الحالية</span><button class="mini-btn" id="recBtn" onclick="proRecommend()">توليد</button></div>
       <div id="recOut" class="rec-out"><p class="muted">اضغط «توليد» لتحليل السوق وإعطاء دخول ووقف وهدف.</p></div>
     </section>
-    <section class="panel">
+    <section class="panel panel-rules">
       <div class="panel-head"><span>إشارة الاستراتيجية</span><span class="muted tiny" id="rulesStamp">—</span></div>
       <div id="rulesOut" class="rec-out"><p class="muted tiny">بتحسب من الشموع المقفولة بنفس قواعد الباكتيست — بدون AI.</p></div>
     </section>
-    <section class="panel">
+    <section class="panel panel-conf">
       <div class="panel-head"><span>توافق الفريمات</span><span class="muted tiny" id="confStamp">—</span></div>
       <div id="confOut" class="conf-list"><p class="muted tiny">D1 / H4 / H1 — إشارة وبوابة كل فريم من نفس القواعد.</p></div>
     </section>
-    <section class="panel">
+    <section class="panel panel-market">
       <div class="panel-head"><span>السوق</span><span class="muted tiny" id="ctxStamp">—</span></div>
       <div id="ctxChart" class="ctx-chart"></div>
       <div id="ctxGate" class="gate"></div>
@@ -135,6 +135,7 @@
         <button class="small" onclick="ntfyTest()">اختبار فوري</button>
       </div>
       <p class="muted tiny" id="ntfyState">—</p>
+      <p class="muted tiny" id="wfState">—</p>
       <p class="muted tiny">إشعار فوري (ntfy) بيوصل والتطبيق مقفول — من GitHub Actions كل ~5 دقايق، بشرط السوق مفتوح والبوابة ناجحة وفرصة جديدة على آخر شمعة مقفولة. حط نفس الـtopic في إعدادات الريبو باسم NTFY_TOPIC عشان يبعتلك.</p>
     </section>
 
@@ -151,7 +152,7 @@
 <script src="session.js?v=2"></script>
 <script src="strategy.js?v=2"></script>
 <script src="history.js?v=1"></script>
-<script src="app.js?v=21"></script>
-<script src="pro.js?v=36"></script>
+<script src="app.js?v=22"></script>
+<script src="pro.js?v=38"></script>
 </body>
 </html>

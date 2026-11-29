@@ -266,12 +266,20 @@ function indicators(cs){
 }
 /* ---------- rule-based strategy + real backtest: see strategy.js ---------- */
 const HISTORY_CACHE = {};
+// One download per symbol: D1/H4/H1 decode the same file, so the parallel gate run
+// must not pull it three times.
+const HISTORY_FILE = {};
+function historyJSON(symbol){
+  if(!HISTORY_FILE[symbol])
+    HISTORY_FILE[symbol]=getJSON('data/history/'+symbol+'.json',25000).catch(()=>null);
+  return HISTORY_FILE[symbol];
+}
 
 async function loadHistory(symbol, tf){
   const key=symbol+':'+tf;
   if(HISTORY_CACHE[key]) return HISTORY_CACHE[key];
   let raw=null;
-  try{ raw=await getJSON('data/history/'+symbol+'.json',25000); }catch(e){}
+  try{ raw=await historyJSON(symbol); }catch(e){}
   let cs=[], source='history';
   if(raw){
     // Prefer a native H4 series (Binance grid) and only resample when it is missing.

@@ -74,9 +74,20 @@ def compact(rows, now_ms):
     return out
 
 
+def precision_of(bars):
+    """Fewest decimals that reproduce every price exactly (gold needs 2)."""
+    for p in range(0, 5):
+        s = 10 ** p
+        if all(round(float(v) * s) / s == float(v) for row in bars for v in row[1:5]):
+            return p
+    return 4
+
+
 def encode_series(bars, step):
-    """v2 layout: integer cents in one delta stream, timestamps on the step grid
+    """v2 layout: integer units in one delta stream, timestamps on the step grid
     with a skip list for gaps — same rules as scripts/compact_history.js."""
+    p = precision_of(bars)
+    scale = 10 ** p
     px, skip, prev, prev_t = [], [], 0, 0
     for i, row in enumerate(bars):
         t = int(row[0])
@@ -86,11 +97,11 @@ def encode_series(bars, step):
                 skip.append([i, dt])
         prev_t = t
         for v in row[1:5]:
-            cents = int(round(float(v) * 100))
-            px.append(cents - prev)
-            prev = cents
+            unit = int(round(float(v) * scale))
+            px.append(unit - prev)
+            prev = unit
     return {"t0": int(bars[0][0]) if bars else 0, "n": len(bars),
-            "step": step, "skip": skip, "px": px}
+            "step": step, "p": p, "skip": skip, "px": px}
 
 
 def main():

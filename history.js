@@ -17,13 +17,15 @@
     if (!n || px.length < n * 4) return [];
     var step = entry.step || 3600, skip = {};
     (entry.skip || []).forEach(function (g) { skip[g[0]] = g[1]; });
+    // p = decimals kept by the file (2 for gold cents, 4 for Yahoo quotes).
+    var scale = Math.pow(10, entry.p == null ? 2 : entry.p);
     var out = new Array(n), t = entry.t0, acc = 0;
     for (var i = 0; i < n; i++) {
       if (i) t += skip[i] || step;
-      var o = (acc += px[i * 4]) / 100;
-      var h = (acc += px[i * 4 + 1]) / 100;
-      var l = (acc += px[i * 4 + 2]) / 100;
-      var c = (acc += px[i * 4 + 3]) / 100;
+      var o = (acc += px[i * 4]) / scale;
+      var h = (acc += px[i * 4 + 1]) / scale;
+      var l = (acc += px[i * 4 + 2]) / scale;
+      var c = (acc += px[i * 4 + 3]) / scale;
       out[i] = { t: t, o: o, h: h, l: l, c: c };
     }
     return out;
