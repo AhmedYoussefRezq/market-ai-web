@@ -279,7 +279,7 @@ async function buildProContext(withBasics=true){
       bars:g.bars||null,source:g.source||null,error:g.error||null,at:g.at||null};
     // The rules engine's own read on the same closed bars, so the model argues with it
     // instead of inventing a direction that contradicts the backtested setup.
-    const plan=(typeof strategyPlan==='function')?strategyPlan(GATE_CANDLES||[]):null;
+    const plan=(typeof strategyPlan==='function')?planFor(GATE_CANDLES):null;
     if(plan) ctx.strategy_signal={source:'rules',symbol,timeframe:interval,bias:plan.bias,
       entry:plan.entry,stop:plan.stop,targets:plan.targets,rr:plan.rr,atr:plan.atr,rsi:plan.rsi,
       bar:plan.t?new Date(plan.t*1000).toISOString():null,basis:'closed bars only'};
@@ -364,12 +364,24 @@ function startLiveTicker(){
 function stopLiveTicker(){ if(LIVE_TIMER){ clearInterval(LIVE_TIMER); LIVE_TIMER=null; } }
 
 /* ---------- backtest quality gate ---------- */
+/* Gold only trades while the market is open, so the gate and the signal skip bars that
+   opened during a closed window. ATR still comes from the full series (memoised per
+   series object) so closed-market gaps can't inflate stops and targets. */
+var ATR_MAPS=new WeakMap();
+function atrFor(cs){
+  if(!cs) return null;
+  let m=ATR_MAPS.get(cs);
+  if(!m){ m=atrLookup(cs); ATR_MAPS.set(cs,m); }
+  return m;
+}
+function sessionBars(cs){ try{ return MarketSession.marketBars(cs); }catch(e){ return cs||[]; } }
+function planFor(cs){ return (cs&&cs.length)?strategyPlan(sessionBars(cs),atrFor(cs)):null; }
 function gateFromCandles(cs,symbol,tf,source){
-  const trades=backtest(cs), stats=stratStats(trades);
+  const bars=sessionBars(cs), trades=backtest(bars,atrFor(cs)), stats=stratStats(trades);
   return {symbol,tf,pass:stats.trades>=STRAT.minTrades && stats.profit_factor>=STRAT.minPF,
     trades:stats.trades,pf:stats.profit_factor,win_rate:stats.win_rate,max_dd:stats.max_dd,
     total_r:stats.total_r,minTrades:STRAT.minTrades,minPF:STRAT.minPF,
-    bars:cs.length,source:source||null,at:new Date().toISOString()};
+    bars:bars.length,dropped:cs.length-bars.length,source:source||null,at:new Date().toISOString()};
 }
 // Stitch the long saved history with the live candles, scaling the live leg to the
 // history's price basis so the seam doesn't look like a fake gap.
@@ -481,8 +493,7 @@ function rulesBias(b){
 }
 function renderRules(){
   const out=proEl('rulesOut'), stamp=proEl('rulesStamp'); if(!out) return;
-  const cs=GATE_CANDLES;
-  const plan=(cs && cs.length>=100)?strategyPlan(cs):null;
+  const plan=planFor(GATE_CANDLES);
   if(!plan){
     out.innerHTML='<p class="muted tiny">محتاج شموع مقفولة أكتر على الإعداد ده ('+(STRAT.slow+3)+' شمعة على الأقل) عشان أحسب الإشارة.</p>';
     if(stamp) stamp.textContent='—';
@@ -514,7 +525,7 @@ function confluenceRows(symbol,force){
     return gateCandles(symbol,tf).then(function(got){
       const cs=got.candles;
       if(!cs || cs.length<100) return {tf:tf,error:'شموع قليلة',source:got.source};
-      const g=gateFromCandles(cs,symbol,tf,got.source), plan=strategyPlan(cs);
+      const g=gateFromCandles(cs,symbol,tf,got.source), plan=planFor(cs);
       return {tf:tf,bias:plan?plan.bias:'WAIT',entry:plan&&plan.entry,stop:plan&&plan.stop,
         targets:plan&&plan.targets,pf:g.pf,trades:g.trades,pass:g.pass,bars:cs.length,
         at:plan&&plan.t,source:got.source};

@@ -4,8 +4,8 @@
    live Binance candles still pass the backtest gate, and the newest closed bar
    carries a fresh BUY/SELL setup. Rules come from session.js and strategy.js. */
 const fs = require('fs'), path = require('path');
-const { sessionStateAt } = require('../session.js');
-const { strategySignal, gateVerdict, STRAT } = require('../strategy.js');
+const { sessionStateAt, marketBars } = require('../session.js');
+const { strategySignal, gateVerdict, atrLookup, STRAT } = require('../strategy.js');
 
 const ROOT = path.join(__dirname, '..');
 const TF = (process.env.ALERT_TF || 'D1').toUpperCase();
@@ -42,10 +42,13 @@ function mergeClosed(hist, live, nowMs) {
   return [...byT.values()].sort((a, b) => a.t - b.t);
 }
 
+// Bars that opened while the gold market was shut never trade; ATR stays on the full
+// series so the push carries the same stops and targets the app shows.
 function evaluate(candles) {
-  const gate = gateVerdict(candles);
-  const signal = gate.pass ? strategySignal(candles) : null;
-  return { gate, signal, fingerprint: signal ? `${TF}|${signal.bias}|${signal.t}` : null };
+  const bars = marketBars(candles), atr = atrLookup(candles);
+  const gate = gateVerdict(bars, atr);
+  const signal = gate.pass ? strategySignal(bars, atr) : null;
+  return { gate, signal, bars: bars.length, fingerprint: signal ? `${TF}|${signal.bias}|${signal.t}` : null };
 }
 
 function buildMessage(signal, gate) {
@@ -86,8 +89,8 @@ async function run() {
   const candles = mergeClosed(historyCandles(), await liveCandles(), nowMs);
   if (candles.length < 100) { console.log(`not enough closed candles: ${candles.length}`); return; }
 
-  const { gate, signal, fingerprint } = evaluate(candles);
-  console.log(`${TF}: ${candles.length} closed bars · gate PF ${gate.pf} / ${gate.trades} trades -> ${gate.pass ? 'pass' : 'fail'}`);
+  const { gate, signal, fingerprint, bars } = evaluate(candles);
+  console.log(`${TF}: ${bars}/${candles.length} session bars · gate PF ${gate.pf} / ${gate.trades} trades -> ${gate.pass ? 'pass' : 'fail'}`);
   if (!gate.pass) { console.log('gate failed — no alert'); return; }
   if (!signal) { console.log('no fresh setup on the newest closed bar — no alert'); return; }
   console.log(`setup ${fingerprint} · close ${round(signal.close)} · RSI ${signal.rsi}`);

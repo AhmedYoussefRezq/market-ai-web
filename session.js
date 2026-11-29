@@ -14,7 +14,16 @@
     return true;
   }
 
-  var api = { OPEN_MIN: OPEN_MIN, CLOSE_MIN: CLOSE_MIN, sessionStateAt: sessionStateAt };
+  // Bars whose opening time falls in a closed window never traded on the gold market,
+  // so the gate and the signal ignore them. ATR still comes from the full series.
+  function marketBars(cs) {
+    if (!Array.isArray(cs)) return [];
+    var out = [];
+    for (var i = 0; i < cs.length; i++) if (cs[i] && sessionStateAt(cs[i].t * 1000)) out.push(cs[i]);
+    return out;
+  }
+
+  var api = { OPEN_MIN: OPEN_MIN, CLOSE_MIN: CLOSE_MIN, sessionStateAt: sessionStateAt, marketBars: marketBars };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.MarketSession = api;
 })(typeof globalThis !== 'undefined' ? globalThis : self);

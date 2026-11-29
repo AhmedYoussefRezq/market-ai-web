@@ -35,8 +35,19 @@
     return { emaF, emaS, rsiA, atrA };
   }
 
-  function backtest(cs) {
+  // ATR keyed by bar open time: a session-filtered series can still size its stops
+  // from the unsplit volatility, so closed-market gaps never widen them.
+  function atrLookup(cs) {
+    const map = new Map();
+    if (!cs || !cs.length) return map;
+    const { atrA } = stratSeries(cs);
+    for (let i = 0; i < cs.length; i++) if (atrA[i]) map.set(cs[i].t, atrA[i]);
+    return map;
+  }
+
+  function backtest(cs, atrMap) {
     const n = cs.length, { emaF, emaS, rsiA, atrA } = stratSeries(cs);
+    const atrAt = i => (atrMap ? atrMap.get(cs[i].t) : atrA[i]);
     const trades = []; let pos = null;
     const cost = p => p * STRAT.cost;
     function close(i, exit, reason) {
@@ -62,15 +73,16 @@
           if (fade || flip) close(i, b.c, fade ? 'RSI' : 'EMA');
         }
       }
-      if (!pos && rsiA[i - 1] !== null && rsiA[i] !== null && atrA[i]) {
+      const atr = atrAt(i);
+      if (!pos && rsiA[i - 1] !== null && rsiA[i] !== null && atr) {
         const up = rsiA[i - 1] <= 50 && rsiA[i] > 50, dn = rsiA[i - 1] >= 50 && rsiA[i] < 50;
         const next = cs[i + 1];
         if (up && emaF[i] > emaS[i]) {
           const entry = next.o + cost(next.o);
-          pos = { side: 'BUY', i: i + 1, entry, sl: entry - STRAT.sl * atrA[i], tp: entry + STRAT.tp * atrA[i] };
+          pos = { side: 'BUY', i: i + 1, entry, sl: entry - STRAT.sl * atr, tp: entry + STRAT.tp * atr };
         } else if (dn && emaF[i] < emaS[i]) {
           const entry = next.o - cost(next.o);
-          pos = { side: 'SELL', i: i + 1, entry, sl: entry + STRAT.sl * atrA[i], tp: entry - STRAT.tp * atrA[i] };
+          pos = { side: 'SELL', i: i + 1, entry, sl: entry + STRAT.sl * atr, tp: entry - STRAT.tp * atr };
         }
       }
     }
@@ -97,48 +109,50 @@
 
   // Reads the newest bar of an already-computed series, so callers that also need
   // the plan never run stratSeries twice on the same candles.
-  function signalAt(cs, s) {
-    const i = cs.length - 1;
-    if (i < 1 || s.rsiA[i - 1] === null || s.rsiA[i] === null || !s.atrA[i]) return null;
+  function signalAt(cs, s, atr) {
+    const i = cs.length - 1, A = atr === undefined ? s.atrA[i] : atr;
+    if (i < 1 || s.rsiA[i - 1] === null || s.rsiA[i] === null || !A) return null;
     const up = s.rsiA[i - 1] <= 50 && s.rsiA[i] > 50, dn = s.rsiA[i - 1] >= 50 && s.rsiA[i] < 50;
-    const base = { atr: s.atrA[i], t: cs[i].t, close: cs[i].c, rsi: +s.rsiA[i].toFixed(1) };
+    const base = { atr: A, t: cs[i].t, close: cs[i].c, rsi: +s.rsiA[i].toFixed(1) };
     if (up && s.emaF[i] > s.emaS[i]) return Object.assign({ bias: 'BUY' }, base);
     if (dn && s.emaF[i] < s.emaS[i]) return Object.assign({ bias: 'SELL' }, base);
     return null;
   }
 
   // The setup the strategy would have taken on the newest closed bar.
-  function strategySignal(cs) {
+  function strategySignal(cs, atrMap) {
     if (!cs || cs.length < STRAT.slow + 3) return null;
-    return signalAt(cs, stratSeries(cs));
+    const i = cs.length - 1;
+    return signalAt(cs, stratSeries(cs), atrMap ? atrMap.get(cs[i].t) : undefined);
   }
 
   // Concrete plan for the newest closed bar: the same stop/target rules the
   // backtest trades (2×ATR stop, 4×ATR target), or WAIT when there is no fresh cross.
-  function strategyPlan(cs) {
+  function strategyPlan(cs, atrMap) {
     if (!cs || cs.length < STRAT.slow + 3) return null;
     const s = stratSeries(cs), i = cs.length - 1;
-    if (s.rsiA[i - 1] === null || s.rsiA[i] === null || !s.atrA[i]) return null;
+    const A = atrMap ? atrMap.get(cs[i].t) : s.atrA[i];
+    if (s.rsiA[i - 1] === null || s.rsiA[i] === null || !A) return null;
     const r2 = v => +Number(v).toFixed(2);
-    const base = { atr: r2(s.atrA[i]), close: r2(cs[i].c), t: cs[i].t, bar: cs[i].t,
+    const base = { atr: r2(A), close: r2(cs[i].c), t: cs[i].t, bar: cs[i].t,
       rsi: +s.rsiA[i].toFixed(1), fast: r2(s.emaF[i]), slow: r2(s.emaS[i]) };
-    const sig = signalAt(cs, s);
+    const sig = signalAt(cs, s, A);
     if (!sig) return Object.assign({ bias: 'WAIT', entry: null, stop: null, targets: null, rr: null }, base);
     const dir = sig.bias === 'BUY' ? 1 : -1, entry = cs[i].c;
     return Object.assign({ bias: sig.bias, entry: r2(entry),
-      stop: r2(entry - dir * STRAT.sl * s.atrA[i]),
-      targets: [r2(entry + dir * STRAT.tp * s.atrA[i])],
+      stop: r2(entry - dir * STRAT.sl * A),
+      targets: [r2(entry + dir * STRAT.tp * A)],
       rr: +(STRAT.tp / STRAT.sl).toFixed(1) }, base);
   }
 
-  function gateVerdict(cs) {
-    const stats = stratStats(backtest(cs));
+  function gateVerdict(cs, atrMap) {
+    const stats = stratStats(backtest(cs, atrMap));
     return { pass: stats.trades >= STRAT.minTrades && stats.profit_factor >= STRAT.minPF,
       trades: stats.trades, pf: stats.profit_factor, bars: cs.length,
       minPF: STRAT.minPF, minTrades: STRAT.minTrades };
   }
 
-  var api = { STRAT, stratSeries, backtest, stratStats, strategySignal, strategyPlan, gateVerdict };
+  var api = { STRAT, stratSeries, atrLookup, backtest, stratStats, strategySignal, strategyPlan, gateVerdict };
   if (typeof module === 'object' && module.exports) module.exports = api;
   Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : self);

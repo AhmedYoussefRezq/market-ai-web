@@ -1,6 +1,6 @@
 importScripts('./session.js', './strategy.js');
 
-const CACHE = 'market-ai-web-v37';
+const CACHE = 'market-ai-web-v38';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
 const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './session.js', './strategy.js', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
@@ -41,7 +41,11 @@ self.addEventListener('periodicsync', event => {
         .map(k => ({ t: Math.floor(Number(k[0])/1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4] }))
         .filter(x => [x.o, x.h, x.l, x.c].every(isFinite));
       if (cs.length < STRAT.slow + 3) return;
-      const sig = strategySignal(cs);
+      // Bars that opened while the gold market was shut never trade; ATR stays on the
+      // full series so the alert levels match the app's.
+      const bars = MarketSession.marketBars(cs);
+      if (bars.length < STRAT.slow + 3) return;
+      const sig = strategySignal(bars, atrLookup(cs));
       if (!sig) return;
       const bias = sig.bias;
       // Never alert on a setup the app's own gate rejected (or one older than 48h).
