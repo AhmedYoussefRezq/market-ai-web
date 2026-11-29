@@ -30,6 +30,8 @@ function proEl(id){ return document.getElementById(id); }
 var PRO_LIVE_CHART=null;
 var PRO_CANDLES=null, PRO_CANDLES_RAW=null, PRO_CANDLES_TF=null;
 var GATE_CACHE={key:'',at:0,data:null};
+// The exact closed candles the last gate ran on — the rules signal is drawn from them.
+var GATE_CANDLES=null;
 function proPrefs(){
   try{ return JSON.parse(localStorage.getItem(PRO_PREF_KEY)||'{}'); }catch(e){ return {}; }
 }
@@ -272,6 +274,12 @@ async function buildProContext(withBasics=true){
     const g=await ensureGate();
     ctx.quality_gate={pass:!!g.pass,pf:g.pf,trades:g.trades,minPF:g.minPF,minTrades:g.minTrades,
       bars:g.bars||null,source:g.source||null,error:g.error||null,at:g.at||null};
+    // The rules engine's own read on the same closed bars, so the model argues with it
+    // instead of inventing a direction that contradicts the backtested setup.
+    const plan=(typeof strategyPlan==='function')?strategyPlan(GATE_CANDLES||[]):null;
+    if(plan) ctx.strategy_signal={source:'rules',symbol,timeframe:interval,bias:plan.bias,
+      entry:plan.entry,stop:plan.stop,targets:plan.targets,rr:plan.rr,atr:plan.atr,rsi:plan.rsi,
+      bar:plan.t?new Date(plan.t*1000).toISOString():null,basis:'closed bars only'};
   }catch(e){}
 
   // Real internet search attached to the context the AI sees.
@@ -333,6 +341,7 @@ async function refreshContext(quiet){
     if(ind) ind.innerHTML=renderIndicators(m, ageLabel(m.as_of||m.indicators_as_of||m.source_snapshot)).replace(/undefined/g,'-');
     renderMacro(m.macro);
     renderGate(PRO_CTX.quality_gate||null);
+    renderRules();
     renderWebNews(PRO_CTX.web_search||null);
     drawCtxChart(PRO_CTX.instrument,PRO_CTX.timeframe);
   }catch(e){ if(stamp) stamp.textContent='خطأ في تحديث السياق: '+e.message; }
@@ -418,6 +427,7 @@ async function ensureGate(){
   const key=symbol+':'+tf;
   if(GATE_CACHE.key===key && Date.now()-GATE_CACHE.at<10*60*1000) return GATE_CACHE.data;
   const got=await gateCandles(symbol,tf);
+  GATE_CANDLES=(got.candles && got.candles.length>=100)?got.candles:null;
   if(!got.candles || got.candles.length<100){
     return {symbol,tf,pass:false,trades:0,pf:0,bars:(got.candles||[]).length,source:got.source,
       error:'مفيش شموع كفاية للباكتيست',minPF:STRAT.minPF,minTrades:STRAT.minTrades};
@@ -442,6 +452,38 @@ function renderGate(g){
   box.innerHTML='<b>بوابة الباكتيست</b> · '+(g.pass?'مقبول ✅':'مرفوض ⛔')+
     (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة · '+esc(g.bars)+' شمعة'))+
     (g.pass?'':(' <i>المطلوب PF ≥ '+esc(g.minPF)+' و'+esc(g.minTrades)+' صفقة</i>'));
+}
+/* ---------- rules signal card (strategy.js is the only source of the rules) ---------- */
+function marketShut(){
+  try{ return typeof sessionStateAt==='function' && !sessionStateAt(Date.now()); }catch(e){ return false; }
+}
+function rulesBias(b){
+  const s=String(b||'WAIT').toUpperCase();
+  return {b:s,cls:(s==='BUY'||s==='SELL')?s.toLowerCase():'wait'};
+}
+function renderRules(){
+  const out=proEl('rulesOut'), stamp=proEl('rulesStamp'); if(!out) return;
+  const cs=GATE_CANDLES;
+  const plan=(cs && cs.length>=100)?strategyPlan(cs):null;
+  if(!plan){
+    out.innerHTML='<p class="muted tiny">محتاج شموع مقفولة أكتر على الإعداد ده ('+(STRAT.slow+3)+' شمعة على الأقل) عشان أحسب الإشارة.</p>';
+    if(stamp) stamp.textContent='—';
+    return;
+  }
+  const d=rulesBias(plan.bias), rows=[['الاتجاه','<b class="rec-dir '+d.cls+'">'+esc(d.b)+'</b>']];
+  if(d.b!=='WAIT'){
+    rows.push(['الدخول',esc(fmt(plan.entry))],['الوقف',esc(fmt(plan.stop))],
+      ['الهدف',esc((plan.targets||[]).map(fmt).join(' / '))],['R:R',esc(fmt(plan.rr))]);
+  }
+  rows.push(['ATR14',esc(fmt(plan.atr))],['RSI14',esc(fmt(plan.rsi))]);
+  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
+    '<p class="rec-note">'+(d.b==='WAIT'
+      ? 'مفيش كروس جديد على آخر شمعة مقفولة — محتاج RSI يعدّي 50 مع اتجاه EMA20/EMA50.'
+      : 'من إغلاق آخر شمعة مقفولة: وقف '+STRAT.sl+'×ATR وهدف '+STRAT.tp+'×ATR — نفس قواعد الباكتيست.')+
+      (plan.fast!==plan.slow?(' · EMA20 '+(plan.fast>plan.slow?'فوق':'تحت')+' EMA50'):'')+
+      (marketShut()?' · السوق مقفول دلوقتي، فدي آخر شمعة متاحة وهتتأكد بعد الفتح.':'')+'</p>';
+  if(stamp) stamp.textContent=plan.t?new Date(plan.t*1000).toLocaleString('ar-EG',
+    {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
 }
 /* ---------- mandatory gate in chat ---------- */
 function wantsTradeDecision(t){

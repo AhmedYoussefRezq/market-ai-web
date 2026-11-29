@@ -108,6 +108,25 @@
     return null;
   }
 
+  // Concrete plan for the newest closed bar: the same stop/target rules the
+  // backtest trades (2×ATR stop, 4×ATR target), or WAIT when there is no fresh cross.
+  function strategyPlan(cs) {
+    if (!cs || cs.length < STRAT.slow + 3) return null;
+    const { emaF, emaS, rsiA, atrA } = stratSeries(cs);
+    const i = cs.length - 1;
+    if (rsiA[i - 1] === null || rsiA[i] === null || !atrA[i]) return null;
+    const r2 = v => +Number(v).toFixed(2);
+    const base = { atr: r2(atrA[i]), close: r2(cs[i].c), t: cs[i].t, bar: cs[i].t,
+      rsi: +rsiA[i].toFixed(1), fast: r2(emaF[i]), slow: r2(emaS[i]) };
+    const sig = strategySignal(cs);
+    if (!sig) return Object.assign({ bias: 'WAIT', entry: null, stop: null, targets: null, rr: null }, base);
+    const dir = sig.bias === 'BUY' ? 1 : -1, entry = cs[i].c;
+    return Object.assign({ bias: sig.bias, entry: r2(entry),
+      stop: r2(entry - dir * STRAT.sl * atrA[i]),
+      targets: [r2(entry + dir * STRAT.tp * atrA[i])],
+      rr: +(STRAT.tp / STRAT.sl).toFixed(1) }, base);
+  }
+
   function gateVerdict(cs) {
     const stats = stratStats(backtest(cs));
     return { pass: stats.trades >= STRAT.minTrades && stats.profit_factor >= STRAT.minPF,
@@ -115,7 +134,7 @@
       minPF: STRAT.minPF, minTrades: STRAT.minTrades };
   }
 
-  var api = { STRAT, stratSeries, backtest, stratStats, strategySignal, gateVerdict };
+  var api = { STRAT, stratSeries, backtest, stratStats, strategySignal, strategyPlan, gateVerdict };
   if (typeof module === 'object' && module.exports) module.exports = api;
   Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : self);
