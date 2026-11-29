@@ -276,7 +276,7 @@ async function buildProContext(withBasics=true){
   try{
     const g=await ensureGate();
     ctx.quality_gate={pass:!!g.pass,pf:g.pf,trades:g.trades,minPF:g.minPF,minTrades:g.minTrades,
-      bars:g.bars||null,source:g.source||null,error:g.error||null,at:g.at||null};
+      bars:g.bars||null,full:g.full||null,source:g.source||null,error:g.error||null,at:g.at||null};
     // The rules engine's own read on the same closed bars, so the model argues with it
     // instead of inventing a direction that contradicts the backtested setup.
     const plan=(typeof strategyPlan==='function')?planFor(GATE_CANDLES):null;
@@ -381,7 +381,7 @@ function gateFromCandles(cs,symbol,tf,source){
   return {symbol,tf,pass:stats.trades>=STRAT.minTrades && stats.profit_factor>=STRAT.minPF,
     trades:stats.trades,pf:stats.profit_factor,win_rate:stats.win_rate,max_dd:stats.max_dd,
     total_r:stats.total_r,minTrades:STRAT.minTrades,minPF:STRAT.minPF,
-    bars:bars.length,dropped:cs.length-bars.length,source:source||null,at:new Date().toISOString()};
+    bars:bars.length,full:cs.length,dropped:cs.length-bars.length,source:source||null,at:new Date().toISOString()};
 }
 // Stitch the long saved history with the live candles, scaling the live leg to the
 // history's price basis so the seam doesn't look like a fake gap.
@@ -480,7 +480,8 @@ function renderGate(g){
   if(!g){ box.className='gate'; box.innerHTML=''; return; }
   box.className='gate '+(g.pass?'ok':'bad');
   box.innerHTML='<b>بوابة الباكتيست</b> · '+(g.pass?'مقبول ✅':'مرفوض ⛔')+
-    (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة · '+esc(g.bars)+' شمعة'))+
+    (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة · '+
+      (g.full?esc(g.bars)+' من '+esc(g.full)+' شمعة جلسة':esc(g.bars)+' شمعة')))+
     (g.pass?'':(' <i>المطلوب PF ≥ '+esc(g.minPF)+' و'+esc(g.minTrades)+' صفقة</i>'));
 }
 /* ---------- rules signal card (strategy.js is the only source of the rules) ---------- */
