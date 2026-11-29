@@ -342,6 +342,7 @@ async function refreshContext(quiet){
     renderMacro(m.macro);
     renderGate(PRO_CTX.quality_gate||null);
     renderRules();
+    confluenceRows(PRO_CTX.instrument||'XAUUSD',!quiet).then(renderConfluence).catch(()=>{});
     renderWebNews(PRO_CTX.web_search||null);
     drawCtxChart(PRO_CTX.instrument,PRO_CTX.timeframe);
   }catch(e){ if(stamp) stamp.textContent='خطأ في تحديث السياق: '+e.message; }
@@ -484,6 +485,57 @@ function renderRules(){
       (marketShut()?' · السوق مقفول دلوقتي، فدي آخر شمعة متاحة وهتتأكد بعد الفتح.':'')+'</p>';
   if(stamp) stamp.textContent=plan.t?new Date(plan.t*1000).toLocaleString('ar-EG',
     {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+}
+/* ---------- D1/H4/H1 confluence, same strategy.js rules per timeframe ---------- */
+var CONF_TFS=['D1','H4','H1'];
+var CONF={key:'',at:0,rows:null,busy:false};
+function confluenceRows(symbol,force){
+  if(!force && CONF.key===symbol && CONF.rows && Date.now()-CONF.at<10*60*1000) return Promise.resolve(CONF.rows);
+  if(CONF.busy) return Promise.resolve(CONF.rows);
+  CONF.busy=true;
+  const work=CONF_TFS.map(function(tf){
+    return gateCandles(symbol,tf).then(function(got){
+      const cs=got.candles;
+      if(!cs || cs.length<100) return {tf:tf,error:'شموع قليلة',source:got.source};
+      const g=gateFromCandles(cs,symbol,tf,got.source), plan=strategyPlan(cs);
+      return {tf:tf,bias:plan?plan.bias:'WAIT',entry:plan&&plan.entry,stop:plan&&plan.stop,
+        targets:plan&&plan.targets,pf:g.pf,trades:g.trades,pass:g.pass,bars:cs.length,at:plan&&plan.t};
+    }).catch(function(e){ return {tf:tf,error:e.message}; });
+  });
+  return Promise.all(work).then(function(rows){
+    CONF={key:symbol,at:Date.now(),rows:rows,busy:false};
+    return rows;
+  },function(e){ CONF.busy=false; throw e; });
+}
+function confluenceVerdict(rows){
+  const live=rows.filter(r=>!r.error);
+  const buys=live.filter(r=>r.bias==='BUY').length, sells=live.filter(r=>r.bias==='SELL').length,
+    waits=live.filter(r=>r.bias==='WAIT').length;
+  const passing=live.filter(r=>r.pass).length;
+  if(!live.length) return 'مفيش بيانات كفاية على الفريمات التلاتة.';
+  const gate=passing?(' · بوابة مقبولة على '+passing+' من '+live.length):' · البوابة مرفوضة على الفريمات المتاحة';
+  if(buys===live.length) return 'توافق صاعد على '+live.length+' فريم (BUY)'+gate+' — الإعداد ده اللي الباكتيست شغال عليه.';
+  if(sells===live.length) return 'توافق هابط على '+live.length+' فريم (SELL)'+gate+' — الإعداد ده اللي الباكتيست شغال عليه.';
+  if(waits===live.length) return 'مفيش إشارة على '+live.length+' فريم (WAIT) — استنى إغلاق شمعة جديدة.';
+  return 'الفريمات متعارضة ('+buys+' BUY · '+sells+' SELL · '+waits+' WAIT)'+gate+' — مفيش إجماع، متدخلش.';
+}
+function renderConfluence(rows){
+  const out=proEl('confOut'), stamp=proEl('confStamp'); if(!out) return;
+  if(!rows || !rows.length){
+    out.innerHTML='<p class="muted tiny">مفيش بيانات كفاية لحساب توافق الفريمات.</p>';
+    if(stamp) stamp.textContent='—';
+    return;
+  }
+  out.innerHTML=rows.map(function(r){
+    if(r.error) return '<div class="conf-row"><b class="conf-tf">'+esc(r.tf)+'</b>'+
+      '<span class="muted tiny">'+esc(r.error)+'</span><span class="conf-gate">—</span></div>';
+    const d=rulesBias(r.bias);
+    const lv=(d.b!=='WAIT' && r.entry)?(r.tf+' · دخول '+r.entry+' · وقف '+r.stop):r.tf;
+    return '<div class="conf-row" title="'+esc(lv)+'"><b class="conf-tf">'+esc(r.tf)+'</b>'+
+      '<b class="rec-dir '+d.cls+'">'+esc(d.b)+'</b>'+
+      '<span class="conf-gate '+(r.pass?'ok':'bad')+'">'+(r.pass?'PF '+esc(r.pf)+' ✅':'PF '+esc(r.pf)+' ⛔')+'</span></div>';
+  }).join('')+'<p class="conf-note">'+esc(confluenceVerdict(rows))+'</p>';
+  if(stamp) stamp.textContent=rows.filter(r=>!r.error).length+'/'+rows.length+' فريم';
 }
 /* ---------- mandatory gate in chat ---------- */
 function wantsTradeDecision(t){

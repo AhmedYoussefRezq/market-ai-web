@@ -95,35 +95,39 @@
       curve };
   }
 
+  // Reads the newest bar of an already-computed series, so callers that also need
+  // the plan never run stratSeries twice on the same candles.
+  function signalAt(cs, s) {
+    const i = cs.length - 1;
+    if (i < 1 || s.rsiA[i - 1] === null || s.rsiA[i] === null || !s.atrA[i]) return null;
+    const up = s.rsiA[i - 1] <= 50 && s.rsiA[i] > 50, dn = s.rsiA[i - 1] >= 50 && s.rsiA[i] < 50;
+    const base = { atr: s.atrA[i], t: cs[i].t, close: cs[i].c, rsi: +s.rsiA[i].toFixed(1) };
+    if (up && s.emaF[i] > s.emaS[i]) return Object.assign({ bias: 'BUY' }, base);
+    if (dn && s.emaF[i] < s.emaS[i]) return Object.assign({ bias: 'SELL' }, base);
+    return null;
+  }
+
   // The setup the strategy would have taken on the newest closed bar.
   function strategySignal(cs) {
     if (!cs || cs.length < STRAT.slow + 3) return null;
-    const { emaF, emaS, rsiA, atrA } = stratSeries(cs);
-    const i = cs.length - 1;
-    if (rsiA[i - 1] === null || rsiA[i] === null || !atrA[i]) return null;
-    const up = rsiA[i - 1] <= 50 && rsiA[i] > 50, dn = rsiA[i - 1] >= 50 && rsiA[i] < 50;
-    const base = { atr: atrA[i], t: cs[i].t, close: cs[i].c, rsi: +rsiA[i].toFixed(1) };
-    if (up && emaF[i] > emaS[i]) return Object.assign({ bias: 'BUY' }, base);
-    if (dn && emaF[i] < emaS[i]) return Object.assign({ bias: 'SELL' }, base);
-    return null;
+    return signalAt(cs, stratSeries(cs));
   }
 
   // Concrete plan for the newest closed bar: the same stop/target rules the
   // backtest trades (2×ATR stop, 4×ATR target), or WAIT when there is no fresh cross.
   function strategyPlan(cs) {
     if (!cs || cs.length < STRAT.slow + 3) return null;
-    const { emaF, emaS, rsiA, atrA } = stratSeries(cs);
-    const i = cs.length - 1;
-    if (rsiA[i - 1] === null || rsiA[i] === null || !atrA[i]) return null;
+    const s = stratSeries(cs), i = cs.length - 1;
+    if (s.rsiA[i - 1] === null || s.rsiA[i] === null || !s.atrA[i]) return null;
     const r2 = v => +Number(v).toFixed(2);
-    const base = { atr: r2(atrA[i]), close: r2(cs[i].c), t: cs[i].t, bar: cs[i].t,
-      rsi: +rsiA[i].toFixed(1), fast: r2(emaF[i]), slow: r2(emaS[i]) };
-    const sig = strategySignal(cs);
+    const base = { atr: r2(s.atrA[i]), close: r2(cs[i].c), t: cs[i].t, bar: cs[i].t,
+      rsi: +s.rsiA[i].toFixed(1), fast: r2(s.emaF[i]), slow: r2(s.emaS[i]) };
+    const sig = signalAt(cs, s);
     if (!sig) return Object.assign({ bias: 'WAIT', entry: null, stop: null, targets: null, rr: null }, base);
     const dir = sig.bias === 'BUY' ? 1 : -1, entry = cs[i].c;
     return Object.assign({ bias: sig.bias, entry: r2(entry),
-      stop: r2(entry - dir * STRAT.sl * atrA[i]),
-      targets: [r2(entry + dir * STRAT.tp * atrA[i])],
+      stop: r2(entry - dir * STRAT.sl * s.atrA[i]),
+      targets: [r2(entry + dir * STRAT.tp * s.atrA[i])],
       rr: +(STRAT.tp / STRAT.sl).toFixed(1) }, base);
   }
 
