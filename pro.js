@@ -630,12 +630,18 @@ function renderPlan(){
   const bf=(PRO_CTX&&PRO_CTX.market&&isFinite(PRO_CTX.market.basis_pct))?1+PRO_CTX.market.basis_pct/100:1;
   const A=r2(plan.atr*bf);
   const ready=(plan.bias==='BUY'||plan.bias==='SELL');
-  // No fresh cross yet: the plan stays conditional and sits on the trend's side.
+  // No fresh cross yet: the plan sits on the trend's side, and the entry becomes the
+  // exact close that flips RSI to 50 — a price a pending order can actually sit on.
   const long=ready?plan.bias==='BUY':plan.fast>plan.slow;
   const dir=long?1:-1;
-  const entry=ready?r2(plan.entry*bf):r2(live||plan.close*bf);
+  const x=(typeof rsiCrossLevels==='function')?rsiCrossLevels(sessionBars(GATE_CANDLES)):null;
+  const trigger=x?((long?x.up:x.down)||null):null;
+  const pending=!ready && trigger!==null;
+  const blocked=!ready && trigger===null;
+  const entry=ready?r2(plan.entry*bf):(pending?r2(trigger*bf):r2(live||plan.close*bf));
   if(!isFinite(entry)||!A){ out.innerHTML='<p class="muted tiny">مستني سعر لحظي عشان أحسب الخطة.</p>'; return; }
   const stop=r2(entry-dir*STRAT.sl*A), tp=r2(entry+dir*STRAT.tp*A), dist=r2(Math.abs(entry-stop));
+  const gap=(live&&!ready)?r2(entry-live):null;
   const prefs=planPrefs(), bal=r2(+prefs.bal||0), riskPct=r2(+prefs.risk||0);
   const money=r2(bal*riskPct/100);
   // XAUUSD: 1 lot = 100 oz → 1 USD move = 100 USD per lot.
@@ -644,10 +650,13 @@ function renderPlan(){
   const riskAtLot=r2(dist*lots*100);
   const pct=r2(bal>0?riskAtLot/bal*100:0);
   const tooBig=rawLots<0.01;
+  const state=ready?('<b class="rec-dir '+plan.bias.toLowerCase()+'">جاهزة ✅ '+esc(plan.bias)+'</b>')
+    :pending?'<b class="rec-dir wait">أمر معلّق ⏳</b>'
+    :'<b class="rec-dir wait">مفيش أمر دلوقتي</b>';
   const rows=[
-    ['الحالة', ready?('<b class="rec-dir '+plan.bias.toLowerCase()+'">جاهزة ✅ '+esc(plan.bias)+'</b>'):'<b class="rec-dir wait">معلّقة ⏳</b>'],
+    ['الحالة', state],
     ['الاتجاه', '<b class="rec-dir '+(long?'buy':'sell')+'">'+(long?'شراء':'بيع')+'</b>'],
-    ['الدخول', esc(fmt(entry))+(ready?'':' <i class="tiny">(سعر السوق)</i>')],
+    ['الدخول', esc(fmt(entry))+(ready?'':' <i class="tiny">'+(pending?'(سعر تحقّق الشرط)':'(سعر السوق — مرجعي)')+'</i>')],
     ['الوقف', esc(fmt(stop))+' <i class="tiny">('+STRAT.sl+'×ATR = '+esc(fmt(dist))+' دولار)</i>'],
     ['الهدف', esc(fmt(tp))+' <i class="tiny">('+STRAT.tp+'×ATR)</i>'],
     ['R:R', esc('1:'+fmt(STRAT.tp/STRAT.sl))],
@@ -661,7 +670,12 @@ function renderPlan(){
   const cond=ready
     ? 'إشارة على آخر شمعة مقفولة — الدخول مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.'
     : 'مفيش صفقة دلوقتي: مستنية '+cross+' مع EMA20 '+(long?'فوق':'تحت')+' EMA50 على شمعة مقفولة (RSI دلوقتي '+esc(fmt(plan.rsi))+').';
-  const note=cond+' تلغي الخطة لو إغلاق شمعة '+(long?'تحت':'فوق')+' '+esc(fmt(stop))+' أو انعكس الكروس.'+
+  const order=ready?cond
+    :pending?('أمر معلّق: '+(long?'شراء':'بيع')+' عند إغلاق شمعة '+(long?'فوق':'تحت')+' '+esc(fmt(entry))+' — ده السعر اللي بيكسّر RSI خط 50 بالظبط'+
+        (gap!==null?(' ('+(gap>0?'+':'')+esc(fmt(gap))+' من السعر الحالي)'):'')+'.')
+    :('مفيش أمر يقدر يتعلّق دلوقتي: RSI عند '+esc(fmt(plan.rsi))+' والاتجاه '+(long?'صاعد':'هابط')+'، فلازم السعر يلمس '+
+        esc(fmt(r2((x?((long?x.down:x.up)||plan.close):plan.close)*bf)))+' الأول (كده RSI يعدّي 50 في الاتجاه التاني) وبعدها الكروس يتحسب من جديد.');
+  const note=order+' تلغي الخطة لو إغلاق شمعة '+(long?'تحت':'فوق')+' '+esc(fmt(stop))+' أو انعكس الكروس.'+
     (tooBig?(' ⚠️ أقل حجم على البروكر 0.01 لوت بيخاطر '+esc(fmt(riskAtLot))+'$ = '+esc(fmt(pct))+'% من الحساب — كبير؛ إما تصغر الفريم (وقف أصغر) أو تعتبره حساب تجريبي مش حقيقي.'):'');
   out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
     '<p class="rec-note">'+note+'</p>';

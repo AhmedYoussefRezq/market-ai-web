@@ -145,6 +145,25 @@
       rr: +(STRAT.tp / STRAT.sl).toFixed(1) }, base);
   }
 
+  // The close that makes the next Wilder RSI land exactly on 50. It turns "wait for
+  // a cross" into a price a pending order can sit on: RSI=50 whenever the next move
+  // equals (p-1)·(avgLoss - avgGain), so only one of the two directions is reachable.
+  function rsiCrossLevels(cs) {
+    if (!cs || cs.length < STRAT.slow + 3) return null;
+    const p = STRAT.rsi, n = cs.length;
+    let g = 0, l = 0;
+    for (let i = 1; i <= p; i++) { const d = cs[i].c - cs[i - 1].c; g += Math.max(d, 0); l += Math.max(-d, 0); }
+    g /= p; l /= p;
+    for (let i = p + 1; i < n; i++) {
+      const d = cs[i].c - cs[i - 1].c;
+      g = (g * (p - 1) + Math.max(d, 0)) / p; l = (l * (p - 1) + Math.max(-d, 0)) / p;
+    }
+    const last = cs[n - 1].c, step = (p - 1) * (l - g);
+    const r2 = v => +Number(v).toFixed(2);
+    return { last: r2(last), step: r2(step), rsi: +(l === 0 ? 100 : 100 - 100 / (1 + g / l)).toFixed(1),
+      up: step > 0 ? r2(last + step) : null, down: step < 0 ? r2(last + step) : null };
+  }
+
   function gateVerdict(cs, atrMap) {
     const stats = stratStats(backtest(cs, atrMap));
     return { pass: stats.trades >= STRAT.minTrades && stats.profit_factor >= STRAT.minPF,
@@ -152,7 +171,7 @@
       minPF: STRAT.minPF, minTrades: STRAT.minTrades };
   }
 
-  var api = { STRAT, stratSeries, atrLookup, backtest, stratStats, strategySignal, strategyPlan, gateVerdict };
+  var api = { STRAT, stratSeries, atrLookup, backtest, stratStats, strategySignal, strategyPlan, rsiCrossLevels, gateVerdict };
   if (typeof module === 'object' && module.exports) module.exports = api;
   Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : self);
