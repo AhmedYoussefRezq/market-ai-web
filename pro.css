@@ -36,6 +36,12 @@ body.pro{margin:0;padding:0;max-width:none;height:100vh;height:100dvh;overflow:h
 .ico{width:17px;height:17px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.8;
   stroke-linecap:round;stroke-linejoin:round}
 button,select,input,textarea{font-family:inherit;color:inherit}
+/* style.css ships a full-width primary button; the pro UI composes its own, so the
+   base has to be reset before the per-component rules below. */
+button{width:auto;margin:0;padding:7px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--panel3);color:var(--txt);font-size:11.5px;font-weight:650}
+button.secondary{background:var(--panel3);border-color:var(--line);color:var(--txt)}
+button.small{padding:6px 10px;font-size:10.5px;font-weight:700}
 button{cursor:pointer;border-radius:10px;transition:transform .12s ease,background .16s ease,
   border-color .16s ease,box-shadow .16s ease,color .16s ease}
 button:hover:not(:disabled){transform:translateY(-1px)}
@@ -83,7 +89,9 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .alert-card{margin:14px 0;padding:13px;border:1px solid var(--line);border-radius:var(--radius);
   background:linear-gradient(180deg,rgba(108,140,255,.05),transparent 60%),var(--panel2)}
 .alert-card .key-title{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-.alert-card .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.alert-card .row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px;
+  padding:0;border-bottom:0;font-size:12px}
+.alert-card .ntfy-row{gap:7px}
 .alert-card .switch{margin:0}
 .alert-card p{margin:6px 0 0}
 
@@ -295,8 +303,8 @@ details[open] summary{color:var(--txt);font-weight:600}
 .switch input:checked + .track{background:linear-gradient(135deg,var(--accent),var(--accent-2));
   border-color:transparent}
 .switch input:checked + .track::after{transform:translateX(-14px);background:#fff}
-.auto-toast{position:fixed;z-index:60;top:76px;left:50%;right:auto;transform:translateX(-50%);
-  max-width:min(520px,92vw);background:rgba(21,29,46,.96);border:1px solid rgba(108,140,255,.45);
+.auto-toast{position:fixed;z-index:60;top:150px;bottom:auto;left:50%;right:auto;transform:translateX(-50%);
+  max-width:min(460px,calc(100vw - 40px));background:rgba(18,25,40,.985);border:1px solid rgba(108,140,255,.45);
   border-radius:12px;padding:12px 15px;font-size:12px;font-weight:700;box-shadow:var(--shadow);
   border-inline-start:3px solid var(--accent)}
 
@@ -316,7 +324,7 @@ details[open] summary{color:var(--txt);font-weight:600}
   .session-chip{flex:1 1 0;max-width:none;min-width:0;justify-content:center}
   .session-chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .toolbar .icon-btn{margin-inline-start:0}
-  .toolbar label{font-size:10px}
+  .toolbar label{font-size:11px}
   .toolbar select{min-width:86px;font-size:12px}
   .workspace{display:flex;flex-direction:column;height:auto;padding:10px 12px;gap:10px}
   /* the gate, the rules signal and the confluence go above the fold */
@@ -332,4 +340,9 @@ details[open] summary{color:var(--txt);font-weight:600}
   .send-btn{padding:12px 16px}
   .chat-wrap{height:70vh}
   .msg{max-width:94%}
+  /* keep the snackbar off the controls it would otherwise hide */
+  .auto-toast{top:auto;bottom:calc(14px + env(safe-area-inset-bottom,0px));left:12px;right:12px;
+    max-width:none}
+  /* iOS zooms the page when a field is focused below 16px */
+  .key-card input,#ntfyTopic,.input-wrap textarea,.toolbar select{font-size:16px}
 }

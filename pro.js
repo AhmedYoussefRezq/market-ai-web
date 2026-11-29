@@ -983,8 +983,10 @@ async function ntfyPost(payload){
   }
   return {ok:false,error:lastErr};
 }
-/* The Actions alert runs every 5 minutes, so a run older than 30 minutes means the
-   phone channel is down even when the page itself looks healthy. */
+/* The Actions alert runs hourly (GitHub suppresses shorter crons on free repos, so the
+   workflow was firing a few times a day). A run older than 90 minutes means the phone
+   channel is actually down, not just late. */
+var WF_MAX_AGE_MIN=90;
 var WF_KEY='market-ai-wf-v1';
 var WF_URL='https://api.github.com/repos/AhmedYoussefRezq/market-ai-web/actions/workflows/gold-alert.yml/runs?per_page=1';
 async function workflowStatus(force){
@@ -1005,11 +1007,11 @@ function wfState(){
   workflowStatus(false).then(function(w){
     if(w.error){ box.className='muted tiny'; box.textContent='حالة الوركفلو: مش قادر أقرأها ('+w.error+').'; return; }
     const mins=w.at?Math.round((Date.now()-Date.parse(w.at))/60000):null;
-    const stale=mins===null||mins>30;
+    const stale=mins===null||mins>WF_MAX_AGE_MIN;
     box.className='tiny '+(stale?'wf-stale':'muted');
     box.textContent='آخر تشغيل للوركفلو: '+(mins===null?'—':('قبل '+mins+' دقيقة'))+
       ' · '+(w.conclusion||w.status||'—')+
-      (stale?' — المفروض كل 5 دقايق، فدي إشارة إن القناة واقفة.':'');
+      (stale?(' — الجدولة كل ساعة، فمرور '+WF_MAX_AGE_MIN+' دقيقة معناه إن القناة واقفة.'):' · كل ساعة');
   });
 }
 function ntfyState(){

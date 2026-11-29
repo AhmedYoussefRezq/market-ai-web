@@ -1,10 +1,13 @@
 name: Gold entry alert
 
-# GitHub's scheduler runs at best every 5 minutes and can lag a few more under
-# load, so this is near-real-time (minutes), not a true instant push.
+# GitHub throttles short crons hard on free repos: `*/5 * * * *` was firing a
+# handful of times a day, not every 5 minutes, so the channel looked dead. The
+# alert itself reads the newest CLOSED daily bar, which changes once a day, so an
+# hourly check is enough and is honoured far more reliably. For true 5-minute
+# polling, trigger this workflow from an external scheduler instead of a cron.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '5 * * * *'
   workflow_dispatch:
 
 permissions:
