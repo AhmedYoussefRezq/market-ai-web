@@ -235,6 +235,9 @@ async function buildProContext(withBasics=true){
     PRO_CANDLES=(snap.candles && snap.candles.length>=120) ? snap.candles : null;
     PRO_CANDLES_RAW=(snap.raw_candles && snap.raw_candles.length>=120) ? snap.raw_candles : null;
     PRO_CANDLES_TF=snap.interval||interval;
+    // The snapshot's raw bars are the same PAXG candles gateCandles would fetch,
+    // so seed the per-timeframe cache instead of requesting them again.
+    if(PRO_CANDLES_TF && PRO_CANDLES_RAW) LIVE_BARS[PRO_CANDLES_TF]={at:Date.now(),candles:PRO_CANDLES_RAW};
   }
   PRO_LIVE_CHART = (snap && snap.live && snap.chart && snap.chart.length>=20) ? snap.chart : null;
   if(snap&&((snap.indicators||{}).last||livePrice!==null)){
@@ -389,8 +392,8 @@ function snapTime(cs,tf){
   if(!step||!cs) return cs||[];
   return cs.map(c=>{ const t=Math.floor(c.t/step)*step; return t===c.t?c:{...c,t}; });
 }
-function alignSeries(histIn,liveIn,tf){
-  const hist=closedOnly(snapTime(histIn,tf),tf), live=closedOnly(snapTime(liveIn,tf),tf);
+// Both legs arrive already snapped to the candle grid and closed-only.
+function mergeSeries(hist,live){
   if(!hist||!hist.length) return live||[];
   if(!live||!live.length) return hist;
   const byT=new Map(hist.map(c=>[c.t,c.c]));
@@ -421,11 +424,8 @@ async function gateCandles(symbol,tf){
   // calibration factor is exactly 1 and no spot tick can move the result.
   // The selected timeframe reuses the snapshot already fetched; every other timeframe
   // pulls its own closed PAXG bars, so D1/H4 are never judged on stale history alone.
-  if(symbol==='XAUUSD'){
-    if(PRO_CANDLES && PRO_CANDLES.length>=120 && PRO_CANDLES_TF===tf) live=PRO_CANDLES_RAW||PRO_CANDLES;
-    else live=await liveGoldBars(tf);
-  }
-  if(live) live=closedOnly(live,tf);
+  if(symbol==='XAUUSD') live=await liveGoldBars(tf);
+  if(live) live=closedOnly(snapTime(live,tf),tf);
 
   // Only H1/H4/D1 have saved history; M15/M30 live on the live candles alone,
   // otherwise the gate would wait on dead CORS proxies and freeze the panel.
@@ -433,7 +433,9 @@ async function gateCandles(symbol,tf){
   if(!(live && !HIST_TFS.includes(tf))){
     try{ const h=await withTimeout(loadHistory(symbol,tf),8000,null); if(h&&h.candles) hist=h.candles; }catch(e){}
   }
-  if(hist && hist.length>=100 && live && live.length) return {candles:alignSeries(hist,live,tf),source:'history+live'};
+  // loadHistory can fall back to a live fetch, so the history leg is filtered here too.
+  if(hist) hist=closedOnly(snapTime(hist,tf),tf);
+  if(hist && hist.length>=100 && live && live.length) return {candles:mergeSeries(hist,live),source:'history+live'};
   if(hist && hist.length>=100) return {candles:hist,source:'history'};
   if(live && live.length>=100) return {candles:live,source:'live'};
   return {candles:null,source:'none'};
@@ -537,10 +539,9 @@ function confluenceVerdict(rows){
 }
 function confBarTime(t){
   if(!t) return 'مفيش شمعة محسوبة';
-  const d=new Date(t*1000), sec=Math.max(0,Math.round((Date.now()-t*1000)/1000));
-  const age=sec<3600?Math.max(1,Math.round(sec/60))+'د':
-    (sec<48*3600?Math.round(sec/3600)+'س':Math.round(sec/3600/24)+'ي');
-  return 'آخر شمعة '+d.toLocaleString('ar-EG',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · قبل '+age;
+  const d=new Date(t*1000);
+  return 'آخر شمعة '+d.toLocaleString('ar-EG',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+
+    ' · '+ageLabel(d.toISOString());
 }
 function renderConfluence(rows){
   const out=proEl('confOut'), stamp=proEl('confStamp'); if(!out) return;
