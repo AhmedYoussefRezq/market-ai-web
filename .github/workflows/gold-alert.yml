@@ -33,6 +33,11 @@ jobs:
         with:
           node-version: '20'
 
+      # Fails the run before any push if the session filter or the trade geometry
+      # broke (wrong-side stop/target, Saturday bars, plan ATR drift).
+      - name: Verify the strategy on the saved gold history
+        run: node scripts/verify_strategy.js
+
       - name: Check gold and push if an entry setup is live
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
