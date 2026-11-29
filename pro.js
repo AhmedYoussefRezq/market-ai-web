@@ -346,7 +346,7 @@ async function refreshContext(quiet){
   const gateReady=ensureGate();
   // The verdict is independent of the AI context: show it the moment it is computed
   // instead of waiting for the news search and macro snapshot to finish.
-  gateReady.then(function(g){ renderGate(g); renderRules(); }).catch(function(){});
+  gateReady.then(function(g){ renderGate(g); renderRules(); renderPlan(); }).catch(function(){});
   try{
     PRO_CTX=await buildProContext(!quiet); await gateReady; PRO_CTX_AT=Date.now();
     const m=PRO_CTX.market||{};
@@ -374,6 +374,7 @@ async function refreshContext(quiet){
     renderMacro(shown.macro);
     renderGate(PRO_CTX.quality_gate||null);
     renderRules();
+    renderPlan();
     confluenceRows(PRO_CTX.instrument||'XAUUSD',!quiet).then(renderConfluence).catch(()=>{});
     renderWebNews(PRO_CTX.web_search||null);
     drawCtxChart(PRO_CTX.instrument,PRO_CTX.timeframe);
@@ -607,6 +608,64 @@ function renderRules(){
       (marketShut()?' · السوق مقفول دلوقتي، فدي آخر شمعة متاحة وهتتأكد بعد الفتح.':'')+'</p>';
   if(stamp) stamp.textContent=plan.t?new Date(plan.t*1000).toLocaleString('ar-EG',
     {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+}
+/* ---------- trade plan: levels, condition and position size — always explicit ---------- */
+var PLAN_PREFS_KEY='market-ai-plan-v1';
+function planPrefs(){
+  try{ return Object.assign({bal:1000,risk:1},JSON.parse(localStorage.getItem(PLAN_PREFS_KEY)||'{}')); }
+  catch(e){ return {bal:1000,risk:1}; }
+}
+function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringify(p)); }catch(e){} }
+function renderPlan(){
+  const out=proEl('planOut'); if(!out) return;
+  const stamp=proEl('planStamp');
+  const plan=planFor(GATE_CANDLES);
+  if(!plan){
+    out.innerHTML='<p class="muted tiny">محتاج '+(STRAT.slow+3)+' شمعة مقفولة على الفريم ده عشان أبني الخطة.</p>';
+    if(stamp) stamp.textContent='—';
+    return;
+  }
+  const r2=v=>+Number(v).toFixed(2);
+  const live=(typeof GOLD_TICK!=='undefined'&&GOLD_TICK.price)||((PRO_CTX&&PRO_CTX.market&&isFinite(PRO_CTX.market.price))?+PRO_CTX.market.price:null);
+  const bf=(PRO_CTX&&PRO_CTX.market&&isFinite(PRO_CTX.market.basis_pct))?1+PRO_CTX.market.basis_pct/100:1;
+  const A=r2(plan.atr*bf);
+  const ready=(plan.bias==='BUY'||plan.bias==='SELL');
+  // No fresh cross yet: the plan stays conditional and sits on the trend's side.
+  const long=ready?plan.bias==='BUY':plan.fast>plan.slow;
+  const dir=long?1:-1;
+  const entry=ready?r2(plan.entry*bf):r2(live||plan.close*bf);
+  if(!isFinite(entry)||!A){ out.innerHTML='<p class="muted tiny">مستني سعر لحظي عشان أحسب الخطة.</p>'; return; }
+  const stop=r2(entry-dir*STRAT.sl*A), tp=r2(entry+dir*STRAT.tp*A), dist=r2(Math.abs(entry-stop));
+  const prefs=planPrefs(), bal=r2(+prefs.bal||0), riskPct=r2(+prefs.risk||0);
+  const money=r2(bal*riskPct/100);
+  // XAUUSD: 1 lot = 100 oz → 1 USD move = 100 USD per lot.
+  const rawLots=dist>0?money/(dist*100):0;
+  const lots=Math.max(0.01,Math.floor(rawLots*100)/100);
+  const riskAtLot=r2(dist*lots*100);
+  const pct=r2(bal>0?riskAtLot/bal*100:0);
+  const tooBig=rawLots<0.01;
+  const rows=[
+    ['الحالة', ready?('<b class="rec-dir '+plan.bias.toLowerCase()+'">جاهزة ✅ '+esc(plan.bias)+'</b>'):'<b class="rec-dir wait">معلّقة ⏳</b>'],
+    ['الاتجاه', '<b class="rec-dir '+(long?'buy':'sell')+'">'+(long?'شراء':'بيع')+'</b>'],
+    ['الدخول', esc(fmt(entry))+(ready?'':' <i class="tiny">(سعر السوق)</i>')],
+    ['الوقف', esc(fmt(stop))+' <i class="tiny">('+STRAT.sl+'×ATR = '+esc(fmt(dist))+' دولار)</i>'],
+    ['الهدف', esc(fmt(tp))+' <i class="tiny">('+STRAT.tp+'×ATR)</i>'],
+    ['R:R', esc('1:'+fmt(STRAT.tp/STRAT.sl))],
+    ['حجم المركز', esc(lots.toFixed(2))+' لوت → مخاطرة <b>'+esc(fmt(riskAtLot))+'$</b> ('+esc(fmt(pct))+'% من الحساب)']
+  ];
+  const rsiNow=+plan.rsi;
+  // A cross only counts when RSI moves through 50, so say which move is still missing.
+  const cross=long
+    ? (rsiNow<=50?'كروس RSI صاعد فوق 50':'RSI لازم ينزل تحت 50 الأول ويرجع يتقاطع فوقه')
+    : (rsiNow>=50?'كروس RSI هابط تحت 50':'RSI لازم يصعد فوق 50 الأول ويرجع ينزل تحته');
+  const cond=ready
+    ? 'إشارة على آخر شمعة مقفولة — الدخول مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.'
+    : 'مفيش صفقة دلوقتي: مستنية '+cross+' مع EMA20 '+(long?'فوق':'تحت')+' EMA50 على شمعة مقفولة (RSI دلوقتي '+esc(fmt(plan.rsi))+').';
+  const note=cond+' تلغي الخطة لو إغلاق شمعة '+(long?'تحت':'فوق')+' '+esc(fmt(stop))+' أو انعكس الكروس.'+
+    (tooBig?(' ⚠️ أقل حجم على البروكر 0.01 لوت بيخاطر '+esc(fmt(riskAtLot))+'$ = '+esc(fmt(pct))+'% من الحساب — كبير؛ إما تصغر الفريم (وقف أصغر) أو تعتبره حساب تجريبي مش حقيقي.'):'');
+  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
+    '<p class="rec-note">'+note+'</p>';
+  if(stamp) stamp.textContent=(proEl('proInterval')?.value||'—')+' · '+(plan.t?new Date(plan.t*1000).toLocaleString('ar-EG',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—');
 }
 /* ---------- D1/H4/H1 confluence, same strategy.js rules per timeframe ---------- */
 var CONF_TFS=['D1','H4','H1'];
@@ -1297,6 +1356,21 @@ function proInit(){
     auto.checked=!!ap.on;
     if(ap.on){ startAuto(ap.mins||5); registerPeriodic(720); }
   }
+  // Position sizing inputs: stored on the phone, never sent anywhere.
+  const pp=planPrefs();
+  const balEl=proEl('planBal'), riskEl=proEl('planRisk');
+  if(balEl) balEl.value=String(pp.bal);
+  if(riskEl) riskEl.value=String(pp.risk);
+  [balEl,riskEl].forEach(n=>{
+    if(!n) return;
+    n.addEventListener('change',()=>{
+      const p=planPrefs();
+      p.bal=Math.max(10,+balEl.value||1000); p.risk=Math.min(20,Math.max(0.1,+riskEl.value||1));
+      savePlanPrefs(p); if(balEl) balEl.value=String(p.bal); if(riskEl) riskEl.value=String(p.risk);
+      renderPlan();
+    });
+  });
+  renderPlan();
   renderNotifState();
   ntfyRender();
   const alarmPref=proPrefs().alarm;
