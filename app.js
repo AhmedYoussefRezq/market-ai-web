@@ -570,6 +570,11 @@ async function fetchGoldDealer(){
       if(isFinite(p) && p>0){
         GOLD_SPOT_CACHE={at:Date.now(),price:+p.toFixed(2),source:tid,
           bid:isFinite(bid)&&bid>0?+bid.toFixed(2):null, ask:isFinite(ask)&&ask>0?+ask.toFixed(2):null};
+        // Any quote read also feeds the live price line, so the panel never shows a
+        // placeholder while a real price is already known.
+        if(typeof GOLD_TICK!=='undefined') GOLD_TICK={price:GOLD_SPOT_CACHE.price, at:GOLD_SPOT_CACHE.at,
+          source:tid, bid:GOLD_SPOT_CACHE.bid, ask:GOLD_SPOT_CACHE.ask, stream:false,
+          spread:(GOLD_SPOT_CACHE.bid&&GOLD_SPOT_CACHE.ask)?+((GOLD_SPOT_CACHE.ask-GOLD_SPOT_CACHE.bid)*(p>1000?100:10000)).toFixed(0):null};
         return GOLD_SPOT_CACHE;
       }
     }

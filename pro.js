@@ -402,6 +402,14 @@ function renderTickLine(){
 var TICK_TICKS=0;
 function startTickLine(){
   if(TICK_TIMER) clearInterval(TICK_TIMER);
+  // Coming back to the tab (or unlocking the phone) must repaint at once, not after 3s.
+  if(!window.__tickVis){
+    window.__tickVis=true;
+    document.addEventListener('visibilitychange',function(){
+      if(document.hidden) return;
+      if(typeof refreshGoldTick==='function') refreshGoldTick().then(renderTickLine).catch(function(){ renderTickLine(); });
+    });
+  }
   TICK_TIMER=setInterval(async function(){
     if(document.hidden) return;
     if((proEl('proSymbol')?.value||'XAUUSD')!=='XAUUSD'){ renderTickLine(); return; }
