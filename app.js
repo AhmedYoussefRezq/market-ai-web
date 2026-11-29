@@ -275,6 +275,12 @@ function historyJSON(symbol){
   return HISTORY_FILE[symbol];
 }
 
+// M15/M30 live on their own file so the H1/H4/D1 numbers in XAUUSD.json never move.
+var INTRADAY_FILE=null;
+function intradayJSON(){
+  if(!INTRADAY_FILE) INTRADAY_FILE=getJSON('data/history/XAUUSD_intraday.json',20000).catch(()=>null);
+  return INTRADAY_FILE;
+}
 async function loadHistory(symbol, tf){
   const key=symbol+':'+tf;
   if(HISTORY_CACHE[key]) return HISTORY_CACHE[key];
@@ -285,6 +291,9 @@ async function loadHistory(symbol, tf){
     // Prefer a native H4 series (Binance grid) and only resample when it is missing.
     cs=HistoryData.candles(raw,tf);
     if(!cs.length && tf==='H4') cs=resample(HistoryData.candles(raw,'H1'),4);
+  }
+  if(!cs.length && symbol==='XAUUSD' && (tf==='M15'||tf==='M30')){
+    try{ const extra=await intradayJSON(); if(extra) cs=HistoryData.candles(extra,tf); }catch(e){}
   }
   if(cs.length<120){
     try{ cs=await fetchCandles(symbol,tf); source='live'; }catch(e){}

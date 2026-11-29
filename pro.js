@@ -334,7 +334,7 @@ function paintCtxChart(cs){
 function drawCtxChart(symbol,tf){
   const box=proEl('ctxChart'); if(!box) return;
   if(PRO_LIVE_CHART && PRO_LIVE_CHART.length>=20){ paintCtxChart(PRO_LIVE_CHART.slice(-60)); return; }
-  const useTf=['D1','H4','H1'].includes(tf)?tf:'D1';
+  const useTf=['M15','M30','H1','H4','D1'].includes(tf)?tf:'D1';
   loadHistory(symbol,useTf).then(h=>paintCtxChart(h.candles.slice(-60))).catch(()=>{ box.innerHTML=''; });
 }
 async function refreshContext(quiet){
@@ -504,7 +504,7 @@ async function gateCandles(symbol,tf){
   let hist=null, live=null;
   // Only H1/H4/D1 have saved history; M15/M30 live on the live candles alone,
   // otherwise the gate would wait on dead CORS proxies and freeze the panel.
-  const HIST_TFS=['H1','H4','D1'];
+  const HIST_TFS=['M15','M30','H1','H4','D1'];
   // Judge gold on the raw PAXG bars (same basis as the saved file, so the calibration
   // factor is exactly 1). Both legs leave together: the saved file is the heavy
   // download and must never queue behind the live candles.
@@ -848,15 +848,9 @@ async function proRecommend(){
   // Quality gate first: no recommendation on a weak backtested setup.
   const gate=await ensureGate();
   renderGate(gate);
-  if(!gate.pass){
-    renderRec(null);
-    const out=proEl('recOut');
-    if(out) out.innerHTML='<div class="rec-block"><b>⛔ بوابة الباكتيست رفضت التوصية</b>'+
-      '<p class="tiny">'+(gate.error?esc(gate.error):('معامل الربح '+esc(gate.pf)+' · '+esc(gate.trades)+' صفقة'))+
-      ' — المطلوب PF ≥ '+esc(gate.minPF)+' و'+esc(gate.minTrades)+' صفقة على نفس الأداة/الفريم. جرّب فريم أو أداة تانية.</p></div>';
-    if(btn) btn.disabled=false;
-    return;
-  }
+  // A rejected timeframe still gets an analysis — but no executable levels, because
+  // the rules have no edge there to stand behind.
+  const weak=!gate.pass;
   const chosen=proActiveModels()[0];
   const all=proSortedModels();
   const models=(chosen?[chosen,...all.filter(p=>p!==chosen)]:all).slice(0,3);
@@ -865,7 +859,9 @@ async function proRecommend(){
     try{ PRO_CTX=await buildProContext(); PRO_CTX_AT=Date.now(); refreshContext(); }catch(e){}
   }
   await ensureWebSearch(true);
-  const q='أعطني توصية عملية مبنية على السياق المرفق فقط. أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، entry، stop، targets (مصفوفة)، rr، conditions، risk. مفيش وعود ربح.';
+  const q=weak
+    ? 'الفريم ده فشل في بوابة الباكتيست (PF أقل من الحد). حلّل السوق من السياق المرفق فقط وأرجع JSON بالحقول: bias (BUY أو SELL أو WAIT)، conditions، risk. ممنوع أي مستويات دخول/وقف/هدف وممنوع وعود ربح.'
+    : 'أعطني توصية عملية مبنية على السياق المرفق فقط. أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، entry، stop، targets (مصفوفة)، rr، conditions، risk. مفيش وعود ربح.';
   const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
     {role:'user',content:JSON.stringify({question:q,context:PRO_CTX})}];
   let rec=null;
@@ -877,8 +873,16 @@ async function proRecommend(){
   if(rec){
     rec.symbol=proEl('proSymbol')?.value||'XAUUSD';
     rec.tf=proEl('proInterval')?.value||'H1';
+    if(weak){
+      // Strip anything that looks like an executable level.
+      rec._weak=true; delete rec.entry; delete rec.stop; delete rec.targets; delete rec.rr;
+      delete rec.entry_zone; delete rec.stop_loss; delete rec.take_profit; delete rec.risk_reward;
+      rec.conditions='⛔ البوابة رافضة على '+rec.tf+' (PF '+(gate.error?esc(gate.error):esc(gate.pf))+' · '+esc(gate.trades)+' صفقة) — تحليل استكشافي بدون مستويات. '+(rec.conditions||'');
+      err('تحليل استكشافي من '+rec._model+' — فريم '+rec.tf+' مش مجتاز البوابة، مفيش مستويات تنفيذية.');
+    }else{
+      err('اتعملت توصية جديدة من '+rec._model+' ('+rec.symbol+' / '+rec.tf+').');
+    }
     proSaveRec(rec); renderRec(rec);
-    err('اتعملت توصية جديدة من '+rec._model+' ('+rec.symbol+' / '+rec.tf+').');
   }
   else err('ما قدرتش أطلع توصية — جرّب تاني بعد ما تربط مزود شغال.');
   if(btn) btn.disabled=false;
