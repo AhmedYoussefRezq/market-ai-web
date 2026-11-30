@@ -4,22 +4,23 @@
 const PRO_CHAT_KEY = 'market-ai-pro-chat-v2';
 const PRO_PREF_KEY = 'market-ai-pro-prefs-v1';
 const PRO_REC_KEY = 'market-ai-pro-rec-v1';
-const PRO_SYSTEM = `أنت «Market AI Pro»، مساعد تحليل سوق. قواعدك:
+const PRO_SYSTEM = `أنت «Market AI Pro»، مساعد تحليل سوق يشرح لمستخدم عادي (ليس خبيراً). قواعدك:
 1) استخدم فقط البيانات المرفقة (JSON). لا تخترع أسعاراً أو أخباراً أو أرقاماً.
-2) أجب بالعربية، مختصراً وواضحاً: 4-6 نقاط كحد أقصى، كل نقطة جملة واحدة.
-3) فرّق بين: (أ) بيانات السوق، (ب) رأي AI.
-4) لا وعود ربح، ولا توصية نهائية بالشراء/البيع. ذكّر بالمخاطرة.
-5) لو طلب تنفيذ صفقة، اعتذر: التطبيق للتحليل فقط.
+2) أجب بالعربية، ببساطة ووضوح: 3-5 نقاط كحد أقصى، كل نقطة جملة واحدة قصيرة. تجنّب المصطلحات (RSI/EMA/ATR/PF) إلا إذا شرحتها بكلمة واحدة.
+3) ابدأ بـ «ماذا أفعل؟» (شراء/بيع/انتظار) ثم «أين؟» (دخول/وقف/هدف) ثم «لماذا؟» (سبب واحد أو اثنان، مع خبر إن وجد).
+4) ادمج الأخبار: إذا وجد web_search، اذكر خبراً واحداً مؤثراً (عنوان + تاريخ) وتأثيره على الصفقة. إذا لم يوجد، قل «لا توجد أخبار لحظية».
+5) لا وعود ربح. ذكّر بالمخاطرة بجملة واحدة في النهاية.
 6) لا تقل «متأكد/مضمون». استخدم «البيانات تشير إلى...».
 7) إذا كانت البيانات قديمة/بها تحذيرات، اذكر ذلك أولاً.
-8) لو فيه web_search في السياق، ده بحث حقيقي في الإنترنت: اعتمد عليه للأخبار الحديثة، واذكر عنوان الخبر وتاريخه عند الاستناد له، ولو نتايجه فاضية قول إن مفيش أخبار حديثة متاحة. متخترعش أخبار مش موجودة فيه.
-9) الأخبار: المصدر الوحيد المسموح للبناء عليه هو web_search (بحث لحظي). أي شيء في archived_news أرشيف محفوظ بتاريخه — ذكره للسياق فقط، وممنوع تبني عليه توصية أو تقدّمه كخبر حديث. لو web_search فاضي، قول صراحة إن مفيش أخبار لحظية متاحة.
-10) لو quality_gate.pass=false، ممنوع تعطي BUY أو SELL: لازم WAIT أو شرح فقط، واذكر سبب الرفض (معامل الربح PF وعدد الصفقات المطلوب). التطبيق بيرفض أي رد فيه BUY/SELL على إعداد مرفوض.`;
+8) إذا quality_gate.pass=false، ممنوع BUY أو SELL: لازم WAIT أو شرح فقط، واذكر السبب (PF وعدد الصفقات).
+9) application للتحليل فقط — اعتذر عن تنفيذ صفقات.
+10) أرجع JSON فقط عندما يُطلب trade (bias/verdict/entry/stop/targets/rr/conditions/risk).`;
 
 const PRO_PROMPTS = [
-  'حلّل الأداة الحالية وأعطني توصية',
-  'إيه رأيك في الإشارة الحالية؟',
-  'احسب حجم اللوت بـ 1% مخاطرة'
+  'ماذا أفعل الآن؟',
+  'أين الدخول والوقف والهدف؟',
+  'ما أخبار اليوم وتأثيرها؟',
+  'هل السوق آمن للتداول؟'
 ];
 
 var PRO_CTX = null;
@@ -112,6 +113,12 @@ function switchFrameAndRegen(tf){
   const prefs=proPrefs(); prefs.interval=tf; proSavePrefs(prefs);
   proRecommend().catch(()=>{});
 }
+function applySimpleMode(on){
+  document.body.classList.toggle('simple', !!on);
+  const b=proEl('modeToggle'); if(b) b.textContent=on?'وضع بسيط':'وضع متقدم';
+  const prefs=proPrefs(); prefs.simpleMode=!!on; proSavePrefs(prefs);
+}
+function toggleSimpleMode(){ applySimpleMode(!document.body.classList.contains('simple')); }
 function closeOnboard(){ const ov=proEl('onboardOverlay'); if(ov) ov.style.display='none'; try{ localStorage.setItem('market-ai-onboard-v1','1'); }catch(e){} }
 function showOnboard(){ const ov=proEl('onboardOverlay'); if(ov && !localStorage.getItem('market-ai-onboard-v1')) ov.style.display='flex'; }
 function toggleProSettings(evt){
@@ -1131,6 +1138,16 @@ function renderTrade(t){
       rows.push(['تعديل الـAI',esc(fmt(ai.entry))+' / '+esc(fmt(ai.stop))+' → '+
         esc(Array.isArray(ai.targets)?ai.targets.map(fmt).join(' / '):fmt(ai.targets))]);
   }
+  let actionBox='';
+  if(t.entry!=null){
+    const sideAr=t.side==='BUY'?'شراء':'بيع';
+    actionBox='<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
+      '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>'+
+      '<li>ضع وقف خسارة at <b>'+esc(fmt(t.stop))+'</b>.</li>'+
+      '<li>هدف <b>'+esc(fmt(t.tp))+'</b> (R:R '+esc('1:'+fmt(t.rr))+').</li>'+
+      (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
+      '</ol></div>';
+  }
   let note=t.kind==='pending'
     ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+esc(t.plan.slP)+'×ATR والهدف '+esc(t.plan.tpP)+'×ATR — نفس قواعد الباكتيست.'
     : 'إشارة على آخر شمعة مقفولة — التنفيذ مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.';
@@ -1141,7 +1158,7 @@ function renderTrade(t){
   const warn=t.overRisk
     ?'<p class="rec-warn">⚠️ أقل حجم مسموح ('+esc(((t.lots||0)).toFixed(2))+' لوت) بيخاطر <b>'+esc(fmt(t.riskAt))+'$ = '+esc(fmt(t.riskPct))+'%</b> من حسابك، مش <b>'+esc(fmt(t.wantPct))+'%</b> اللي كاتبها. عشان المخاطرة تفضل على '+esc(fmt(t.wantPct))+'% محتاج رأس مال <b>'+esc(fmt(t.needBal))+'$</b> على الأقل — أو حساب cent بلوت أصغر.</p>'
     :'';
-  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+warn+
+  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+actionBox+warn+
     '<p class="rec-note">'+note+'</p>';
 }
 /* ---------- turn an AI answer into an executable, validated trade ---------- */
@@ -1703,6 +1720,7 @@ function proInit(){
     prefs0.interval='H4'; prefs0._h4default=1; proSavePrefs(prefs0);
   }
   const iv=proEl('proInterval'); if(iv) iv.value=(proPrefs().interval)||'H4';
+  applySimpleMode(proPrefs().simpleMode !== false);
   const md=proEl('proMode'); if(md) md.value=proMode();
   proFillModels();
   const q=proEl('quickPrompts');
