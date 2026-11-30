@@ -24,6 +24,7 @@ const PRO_PROMPTS = [
 ];
 
 var PRO_CTX = null;
+var LAST_DRAFT = null;
 var PRO_CTX_AT = 0;
 var PRO_BUSY = false;
 
@@ -118,7 +119,7 @@ function applySimpleMode(on){
   const b=proEl('modeToggle'); if(b) b.textContent=on?'وضع بسيط':'وضع متقدم';
   const prefs=proPrefs(); prefs.simpleMode=!!on; proSavePrefs(prefs);
 }
-function toggleSimpleMode(){ applySimpleMode(!document.body.classList.contains('simple')); }
+function toggleSimpleMode(){ applySimpleMode(!document.body.classList.contains('simple')); if(LAST_DRAFT) renderTrade(LAST_DRAFT); }
 function closeOnboard(){ const ov=proEl('onboardOverlay'); if(ov) ov.style.display='none'; try{ localStorage.setItem('market-ai-onboard-v1','1'); }catch(e){} }
 function showOnboard(){ const ov=proEl('onboardOverlay'); if(ov && !localStorage.getItem('market-ai-onboard-v1')) ov.style.display='flex'; }
 function toggleProSettings(evt){
@@ -1092,7 +1093,52 @@ function checkAiLevels(ai,t){
     return 'دخول الـAI بعيد أكتر من 2×ATR عن مستوى القواعد — اترفض.';
   return null;
 }
+function renderTradeSimple(t){
+  const out=proEl('recOut'); if(!out) return;
+  if(!t){ out.innerHTML='<p class="muted tiny">اضغط «توليد توصية».</p>'; return; }
+  const gate=t.gate||null;
+  const dir=String(t.side||'WAIT').toUpperCase();
+  const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
+  const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
+  if(t.entry==null){
+    out.innerHTML='<div class="simple-hero"><div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
+      '<p class="simple-sub">'+(t.gatePass===false
+        ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
+        : 'لا توجد إشارة now — انتظر.')+'</p>'+
+      (t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
+      (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
+      '</div>';
+    return;
+  }
+  const sideAr=dir==='BUY'?'شراء':'بيع';
+  const summary=sideAr+' · دخول '+fmt(t.entry)+' · وقف '+fmt(t.stop)+' · هدف '+fmt(t.tp);
+  out.innerHTML='<div class="simple-hero">'+
+    '<div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
+    '<div class="simple-zones">'+
+      '<div><span>دخول</span><b>'+esc(fmt(t.entry))+'</b></div>'+
+      '<div><span>وقف</span><b class="neg">'+esc(fmt(t.stop))+'</b></div>'+
+      '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
+    '</div>'+
+    '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
+      '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>'+
+      '<li>ضع وقف خسارة at <b>'+esc(fmt(t.stop))+'</b>.</li>'+
+      '<li>هدف <b>'+esc(fmt(t.tp))+'</b>.</li>'+
+      (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
+    '</ol></div>'+
+    (t.ai&&t.ai.conditions?'<p class="simple-reason">🤖 '+esc(fmt(t.ai.conditions))+'</p>':'')+
+    (t.ai&&t.ai.risk?'<p class="muted tiny">⚠️ '+esc(fmt(t.ai.risk))+'</p>':'')+
+    '<button class="mini-btn" onclick="copyTrade()">نسخ التوصية</button>'+
+  '</div>';
+}
+function copyTrade(){
+  if(!LAST_DRAFT||LAST_DRAFT.entry==null){ err('لا توجد توصية لنسخها.'); return; }
+  const t=LAST_DRAFT, side=t.side==='BUY'?'شراء':'بيع';
+  const txt=side+' '+t.tf+' | دخول '+fmt(t.entry)+' | وقف '+fmt(t.stop)+' | هدف '+fmt(t.tp)+' | R:R 1:'+fmt(t.rr);
+  try{ navigator.clipboard.writeText(txt); err('نسخ ✅ '+txt); }catch(e){ err(txt); }
+}
 function renderTrade(t){
+  LAST_DRAFT=t;
+  if(document.body.classList.contains('simple')){ renderTradeSimple(t); return; }
   const out=proEl('recOut'); if(!out) return;
   if(!t){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
   const plan=t.plan||{};
