@@ -915,6 +915,14 @@ function tradeDraft(candles, tf, bf, live){
     bal,riskPct:r2(bal>0?riskAt/bal*100:0),gap:(base.live!=null)?r2(entry-base.live):null,
     tiny:rawLots<0.01});
 }
+function verdictAr(v){
+  const s=String(v||'').trim().toLowerCase();
+  if(!s) return '';
+  if(/^(agree|accept|approve|approved|اعتمد|موافق|أوافق|اوافق)/.test(s)) return 'اعتمد';
+  if(/^(adjust|edit|modify|عدّل|عدل|تعديل)/.test(s)) return 'عدّل';
+  if(/^(wait|hold|skip|no[- ]?trade|استنى|انتظر|لا\s)/.test(s)) return 'استنى';
+  return String(v).trim();
+}
 function renderTrade(t){
   const out=proEl('recOut'); if(!out) return;
   if(!t){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
@@ -943,9 +951,13 @@ function renderTrade(t){
   rows.push(['R:R',esc('1:'+fmt(t.rr))]);
   rows.push(['حجم المركز',esc(t.lots.toFixed(2))+' لوت → مخاطرة <b>'+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
   const ai=t.ai;
-  if(ai&&ai.verdict){
-    const okV=/اعتمد|موافق|agree/i.test(String(ai.verdict));
-    rows.push(['رأي الـAI','<b class="rec-merge '+(okV?'ok':'part')+'">'+esc(ai.verdict)+'</b>'+(ai._model?(' <i class="tiny">'+esc(ai._model)+'</i>'):'')]);
+  if(ai&&(ai.verdict||ai.bias)){
+    const v=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
+    const cls=v==='اعتمد'?'ok':v==='عدّل'?'part':'bad';
+    rows.push(['رأي الـAI','<b class="rec-merge '+cls+'">'+esc(v)+'</b>'+(ai._model?(' <i class="tiny">'+esc(ai._model)+'</i>'):'')]);
+    if(v==='عدّل'&&isFinite(Number(ai.entry)))
+      rows.push(['تعديل الـAI',esc(fmt(ai.entry))+' / '+esc(fmt(ai.stop))+' → '+
+        esc(Array.isArray(ai.targets)?ai.targets.map(fmt).join(' / '):fmt(ai.targets))]);
   }
   let note=t.kind==='pending'
     ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+STRAT.sl+'×ATR والهدف '+STRAT.tp+'×ATR — نفس قواعد الباكتيست.'
@@ -1014,13 +1026,19 @@ async function proRecommend(){
     const ctx=await buildProContext(true);
     ctx.live_price=live;
     ctx.analysis_frame=pick;
+    ctx.selected_frame=tf;
     ctx.strategy_signal=null;
+    // The model used to read the rejected selected frame's gate (H1 PF 0.82) and reject a
+    // perfectly passing H4 trade, so the gate it sees is the one the trade was built on.
+    ctx.quality_gate={pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades,
+      frame:pick,minPF:STRAT.minPF,minTrades:STRAT.minTrades,
+      note:pick!==tf?('فريم '+tf+' اللي المستخدم مختاره مش مجتاز البوابة، والصفقة محسوبة على '+pick+' المجتاز'):null};
     ctx.trade_draft=draft.entry==null
       ? {frame:pick,bias:draft.side,rsi:draft.rsi,atr:draft.atr,next_level:draft.nextLevel,note:'no valid entry level on the newest closed bar'}
       : {frame:pick,side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
-    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. راجع الصفقة بالأرقام: هل الاتجاه متوافق مع EMA20/EMA50 وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. راجع الصفقة بالأرقام: هل الاتجاه متوافق مع EMA20/EMA50 وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
     let ai=null, model=null;
