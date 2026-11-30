@@ -1,5 +1,5 @@
 /* Rule-based strategy, backtest and quality gate — single source of truth for
-   app.js/pro.js and the GitHub Actions alert script (push/check.js). */
+   app.js and pro.js. */
 (function (root) {
   var STRAT = { fast: 20, slow: 50, rsi: 14, atr: 14, sl: 2, tp: 4, cost: 0.00005, minTrades: 20, minPF: 1.2 };
 

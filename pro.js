@@ -991,9 +991,14 @@ async function proRecommend(){
     }
     const pick=usable.find(f=>frames[f].gate.pass)||usable[0];
     const got=frames[pick], candles=got.candles;
-    GATE_CANDLES=candles;
-    GATE_CACHE={key:symbol+':'+pick,at:Date.now(),data:got.gate};
-    renderGate(got.gate); renderRules(); renderPlan();
+    // The plan card belongs to the frame the user picked. Only when the trade is built on
+    // that same frame do we refresh its shared candles; an alternative frame is shown on
+    // its own inside the trade card, never as if it were the selected frame's plan.
+    if(pick===tf){
+      GATE_CANDLES=candles;
+      GATE_CACHE={key:symbol+':'+tf,at:Date.now(),data:got.gate};
+      renderGate(got.gate); renderRules(); renderPlan();
+    }
     // 3) Quote the rules' levels on the broker basis so they match the price on screen.
     const lastC=candles[candles.length-1];
     let bf=1;
@@ -1196,8 +1201,7 @@ function maybeNotifyOpportunity(sym,tf,rec,opts){
   const body=head+' · دخول '+fmt(rec.entry)+' · وقف '+fmt(rec.stop)+
     (tg&&tg!=='-'?(' · هدف '+tg):'')+(isFinite(Number(rec.rr))?(' · R:R '+fmt(rec.rr)):'');
   const system=showProNotification('فرصة دخول — '+head, body, 'market-ai-opp');
-  if(!opts.test){ try{ localStorage.setItem(OPP_KEY, JSON.stringify({k:oppFingerprint(sym,tf,rec),at:Date.now()})); }catch(e){}
-    alertMarkSent({tf:tf,bias:String(rec.bias).toUpperCase(),channel:'browser'}); }
+  if(!opts.test){ try{ localStorage.setItem(OPP_KEY, JSON.stringify({k:oppFingerprint(sym,tf,rec),at:Date.now()})); }catch(e){} }
   return system?'system':'toast';
 }
 function notifStateText(){
@@ -1231,103 +1235,6 @@ function toggleOppAlert(){
 function testNotify(){
   const r=maybeNotifyOpportunity('XAUUSD','D1',{bias:'BUY',entry:3650,stop:3620,targets:[3700,3750],rr:2.3},{test:true});
   err(r==='system'?'اتبعت إشعار تجريبي — شوفه على الهاتف.':'الإشعارات مش مسموحة، فطلع تنبيه جوه الصفحة بس. اضغط «سماح بالإشعارات».');
-}
-/* ---------- instant phone alerts via ntfy (works with the app closed) ---------- */
-var NTFY_KEY='market-ai-ntfy-topic', NTFY_SERVER='https://ntfy.sh';
-function ntfyTopic(){ try{ return (localStorage.getItem(NTFY_KEY)||'').trim(); }catch(e){ return ''; } }
-var ALERT_LAST_KEY='market-ai-alert-last-v1';
-function alertMarkSent(rec){
-  try{ localStorage.setItem(ALERT_LAST_KEY,JSON.stringify(Object.assign({at:new Date().toISOString()},rec))); }catch(e){}
-  ntfyState();
-}
-function alertLast(){ try{ return JSON.parse(localStorage.getItem(ALERT_LAST_KEY)||'null'); }catch(e){ return null; } }
-// ntfy is a third party over the network: bounded timeout, two retries, and a 4xx
-// (bad topic) is final — retrying it would only spam.
-async function ntfyPost(payload){
-  let lastErr=null;
-  for(let attempt=0;attempt<3;attempt++){
-    const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),8000);
-    try{
-      const r=await fetch(NTFY_SERVER+'/',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(payload),signal:ctl.signal});
-      clearTimeout(timer);
-      if(r.ok) return {ok:true,status:r.status};
-      lastErr='HTTP '+r.status;
-      if(r.status<500) return {ok:false,status:r.status,error:lastErr};
-    }catch(e){
-      clearTimeout(timer);
-      lastErr=e.name==='AbortError'?'مهلة 8 ثواني':(e.message||'شبكة');
-    }
-    await new Promise(res=>setTimeout(res,600*(attempt+1)));
-  }
-  return {ok:false,error:lastErr};
-}
-/* The Actions alert runs hourly (GitHub suppresses shorter crons on free repos, so the
-   workflow was firing a few times a day). A run older than 90 minutes means the phone
-   channel is actually down, not just late. */
-var WF_MAX_AGE_MIN=90;
-var WF_KEY='market-ai-wf-v1';
-var WF_URL='https://api.github.com/repos/AhmedYoussefRezq/market-ai-web/actions/workflows/gold-alert.yml/runs?per_page=1';
-async function workflowStatus(force){
-  let hit=null; try{ hit=JSON.parse(localStorage.getItem(WF_KEY)||'null'); }catch(e){}
-  if(!force && hit && Date.now()-(hit.fetched_at||0)<5*60*1000) return hit;
-  try{
-    const r=await fetch(WF_URL,{cache:'no-store'});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    const d=await r.json(), run=(d.workflow_runs||[])[0]||{};
-    hit={fetched_at:Date.now(),at:run.run_started_at||run.created_at||null,
-      status:run.status||null,conclusion:run.conclusion||null,url:run.html_url||null};
-  }catch(e){ hit={fetched_at:Date.now(),error:(e&&e.message)||'فشل'} }
-  try{ localStorage.setItem(WF_KEY,JSON.stringify(hit)); }catch(e){}
-  return hit;
-}
-function wfState(){
-  const box=proEl('wfState'); if(!box) return;
-  workflowStatus(false).then(function(w){
-    if(w.error){ box.className='muted tiny'; box.textContent='حالة الوركفلو: مش قادر أقرأها ('+w.error+').'; return; }
-    const mins=w.at?Math.round((Date.now()-Date.parse(w.at))/60000):null;
-    const stale=mins===null||mins>WF_MAX_AGE_MIN;
-    box.className='tiny '+(stale?'wf-stale':'muted');
-    box.textContent='آخر تشغيل للوركفلو: '+(mins===null?'—':('قبل '+mins+' دقيقة'))+
-      ' · '+(w.conclusion||w.status||'—')+
-      (stale?(' — الجدولة كل ساعة، فمرور '+WF_MAX_AGE_MIN+' دقيقة معناه إن القناة واقفة.'):' · كل ساعة');
-  });
-}
-function ntfyState(){
-  const st=proEl('ntfyState'); if(!st) return;
-  const parts=[ntfyTopic()?('هيبعت على '+ntfyTopic()+' — لازم نفس الـtopic يكون في إعدادات الريبو (NTFY_TOPIC).')
-    :'لسه مفيش topic — ولّد واحد وحطه في NTFY_TOPIC في إعدادات الريبو.'];
-  const last=alertLast();
-  if(last) parts.push('آخر تنبيه: '+ageLabel(last.at)+(last.tf?(' · '+last.tf+' '+last.bias):'')+(last.test?' · تجريبي':''));
-  st.textContent=parts.join(' ');
-  wfState();
-}
-function ntfyRender(){ const i=proEl('ntfyTopic'); if(i && i.value!==ntfyTopic()) i.value=ntfyTopic(); ntfyState(); }
-function ntfySave(){
-  const v=(proEl('ntfyTopic')?.value||'').trim().replace(/\s+/g,'-');
-  try{ v?localStorage.setItem(NTFY_KEY,v):localStorage.removeItem(NTFY_KEY); }catch(e){}
-  ntfyState();
-}
-function ntfyGen(){
-  const t='gold-'+Math.random().toString(36).slice(2,8)+Math.random().toString(36).slice(2,6);
-  try{ localStorage.setItem(NTFY_KEY,t); }catch(e){}
-  ntfyRender();
-  err('topic جديد: '+t+' — حطه في GitHub → Settings → Secrets → NTFY_TOPIC، واشترك عليه من تطبيق ntfy.');
-}
-function ntfySubscribe(){
-  const t=ntfyTopic(); if(!t){ err('ولّد topic الأول.'); return; }
-  window.open(NTFY_SERVER+'/'+encodeURIComponent(t),'_blank','noopener');
-}
-async function ntfyTest(){
-  const t=ntfyTopic(); if(!t){ err('ولّد topic الأول وحطه في NTFY_TOPIC.'); return; }
-  const r=await ntfyPost({topic:t,title:'Market AI Pro — اختبار',
-    message:'لو وصلك ده، قناة الإشعارات الفورية شغالة ✅',tags:['white_check_mark'],priority:3});
-  if(r.ok){
-    alertMarkSent({tf:(proEl('proInterval')?.value||'H1'),bias:'اختبار',test:true,channel:'ntfy'});
-    err('اتبعت اختبار على ntfy — شوف إشعار الهاتف.');
-  }else{
-    err('ntfy ما ردّش بنجاح ('+(r.error||'?')+') — جرب topic تاني أو استنى شوية.');
-  }
 }
 /* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
    daily break 21:00–22:00 UTC) ---------- */
@@ -1529,7 +1436,6 @@ function proInit(){
   });
   renderPlan();
   renderNotifState();
-  ntfyRender();
   const alarmPref=proPrefs().alarm;
   SESSION_ALARM=!(alarmPref && alarmPref.on===false);
   tickSession();

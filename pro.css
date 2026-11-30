@@ -91,7 +91,6 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .alert-card .key-title{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .alert-card .row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px;
   padding:0;border-bottom:0;font-size:12px}
-.alert-card .ntfy-row{gap:7px}
 .alert-card .switch{margin:0}
 .alert-card p{margin:6px 0 0}
 
@@ -363,5 +362,5 @@ details[open] summary{color:var(--txt);font-weight:600}
   .auto-toast{top:auto;bottom:calc(14px + env(safe-area-inset-bottom,0px));left:12px;right:12px;
     max-width:none}
   /* iOS zooms the page when a field is focused below 16px */
-  .key-card input,#ntfyTopic,.input-wrap textarea,.toolbar select,.plan-inputs input{font-size:16px}
+  .key-card input,.input-wrap textarea,.toolbar select,.plan-inputs input{font-size:16px}
 }
