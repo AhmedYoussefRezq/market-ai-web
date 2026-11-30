@@ -279,10 +279,11 @@ async function buildProContext(withBasics=true){
   try{
     const g=await ensureGate();
     ctx.quality_gate={pass:!!g.pass,pf:g.pf,trades:g.trades,minPF:g.minPF,minTrades:g.minTrades,
+      profile:g.prof||profFor(interval),label:g.label||null,avg_hold:g.hold||null,
       bars:g.bars||null,full:g.full||null,source:g.source||null,error:g.error||null,at:g.at||null};
     // The rules engine's own read on the same closed bars, so the model argues with it
     // instead of inventing a direction that contradicts the backtested setup.
-    const plan=(typeof strategyPlan==='function')?planFor(GATE_CANDLES):null;
+    const plan=(typeof strategyPlan==='function')?planFor(GATE_CANDLES,profFor(interval)):null;
     // The rules run on the raw PAXG bars; the levels the model must quote are the
     // broker levels, so shift them onto the live quote basis (ATR/RSI are unchanged).
     const bf=(ctx.market&&isFinite(ctx.market.basis_pct))?1+ctx.market.basis_pct/100:1;
@@ -445,14 +446,34 @@ function atrFor(cs){
   return m;
 }
 function sessionBars(cs){ try{ return MarketSession.marketBars(cs); }catch(e){ return cs||[]; } }
-function planFor(cs){ return (cs&&cs.length)?strategyPlan(sessionBars(cs),atrFor(cs)):null; }
-function gateFromCandles(cs,symbol,tf,source){
-  const bars=sessionBars(cs), trades=backtest(bars,atrFor(cs)), stats=stratStats(trades);
-  return {symbol,tf,pass:stats.trades>=STRAT.minTrades && stats.profit_factor>=STRAT.minPF,
+/* Each timeframe is judged by the studied profile that belongs to it, so H4 trades the
+   short-term rule it was actually tested with instead of borrowing D1's. */
+const FRAME_PROFILE={D1:'swing',H4:'fast',H1:'swing',M30:'swing',M15:'swing'};
+function profFor(tf){ return FRAME_PROFILE[tf]||'swing'; }
+const TF_MIN={M15:15,M30:30,H1:60,H4:240,D1:1440};
+function holdLabel(bars,tf){
+  if(!bars) return null;
+  const mins=Math.round(bars*(TF_MIN[tf]||60));
+  if(mins<90) return mins+' دقيقة';
+  const hours=Math.round(mins/60);
+  return hours<36?(hours+' ساعة'):(Math.round(hours/24)+' يوم');
+}
+function planFor(cs,prof){ return (cs&&cs.length)?strategyPlan(sessionBars(cs),atrFor(cs),prof||'swing'):null; }
+function gateFromCandles(cs,symbol,tf,source,prof){
+  const key=prof||profFor(tf), P=PROFILES[key]||STRAT;
+  const bars=sessionBars(cs), trades=backtest(bars,atrFor(cs),key), stats=stratStats(trades);
+  return {symbol,tf,prof:key,label:P.label||null,
+    pass:stats.trades>=STRAT.minTrades && stats.profit_factor>=STRAT.minPF,
     trades:stats.trades,pf:stats.profit_factor,win_rate:stats.win_rate,max_dd:stats.max_dd,
-    total_r:stats.total_r,minTrades:STRAT.minTrades,minPF:STRAT.minPF,
+    total_r:stats.total_r,avg_bars:stats.avg_bars,hold:holdLabel(stats.avg_bars,tf),sl:P.sl,tp:P.tp,
+    minTrades:STRAT.minTrades,minPF:STRAT.minPF,
     bars:bars.length,full:cs.length,dropped:cs.length-bars.length,source:source||null,at:new Date().toISOString()};
 }
+/* «النمط» orders the frames instead of locking the trade to one of them: short-term
+   stays on H4, swing leans on D1, and auto simply takes the best passing gate. */
+var MODE_LABEL={auto:'تلقائي',fast:'قصير المدى',swing:'سوينج'};
+var MODE_FRAMES={auto:['D1','H4'],fast:['H4','H1'],swing:['D1','H4']};
+function proMode(){ const v=proPrefs().mode||'auto'; return MODE_FRAMES[v]?v:'auto'; }
 // Stitch the long saved history with the live candles, scaling the live leg to the
 // history's price basis so the seam doesn't look like a fake gap.
 // candle.t is in SECONDS (Binance kline open time / 1000)
@@ -540,7 +561,7 @@ async function runGate(symbol,tf,key){
     return {symbol,tf,pass:false,trades:0,pf:0,bars:(got.candles||[]).length,source:got.source,
       error:'مفيش شموع كفاية للباكتيست',minPF:STRAT.minPF,minTrades:STRAT.minTrades};
   }
-  const g=gateFromCandles(got.candles,symbol,tf,got.source);
+  const g=gateFromCandles(got.candles,symbol,tf,got.source,profFor(tf));
   GATE_CACHE={key,at:Date.now(),data:g};
   // Share the verdict with the service worker so background alerts never fire
   // for a setup the gate rejected.
@@ -567,8 +588,8 @@ function renderGate(g){
   if(!document.documentElement.dataset.gateReadyAt && !g.error)
     document.documentElement.dataset.gateReadyAt=String(Math.round(performance.now()));
   const src=g.source==='history+live'?'حي + محفوظ':g.source==='live'?'حي':g.source==='history'?'محفوظ':'';
-  box.innerHTML='<b>بوابة الباكتيست</b> · '+(g.pass?'مقبول ✅':'مرفوض ⛔')+
-    (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة · '+
+  box.innerHTML='<b>بوابة الباكتيست</b>'+(g.label?(' · '+esc(g.label)):'')+' · '+(g.pass?'مقبول ✅':'مرفوض ⛔')+
+    (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة'+(g.hold?(' · متوسط صفقة '+esc(g.hold)):'')+' · '+
       (g.full?esc(g.bars)+' من '+esc(g.full)+' شمعة جلسة':esc(g.bars)+' شمعة')))+
     (src?(' · <i>'+esc(src)+(g.at?' · '+esc(ageLabel(g.at)):'')+'</i>'):'')+
     (g.pass?'':(' <i>المطلوب PF ≥ '+esc(g.minPF)+' و'+esc(g.minTrades)+' صفقة</i>'));
@@ -583,9 +604,10 @@ function rulesBias(b){
 }
 function renderRules(){
   const out=proEl('rulesOut'), stamp=proEl('rulesStamp'); if(!out) return;
-  const plan=planFor(GATE_CANDLES);
+  const prof=profFor(proEl('proInterval')?.value||'H1'), P=PROFILES[prof]||STRAT;
+  const plan=planFor(GATE_CANDLES,prof);
   if(!plan){
-    out.innerHTML='<p class="muted tiny">محتاج شموع مقفولة أكتر على الإعداد ده ('+(STRAT.slow+3)+' شمعة على الأقل) عشان أحسب الإشارة.</p>';
+    out.innerHTML='<p class="muted tiny">محتاج شموع مقفولة أكتر على الإعداد ده ('+(P.slow+3)+' شمعة على الأقل) عشان أحسب الإشارة.</p>';
     if(stamp) stamp.textContent='—';
     return;
   }
@@ -601,9 +623,9 @@ function renderRules(){
   rows.push(['ATR14',esc(fmt(plan.atr))],['RSI14',esc(fmt(plan.rsi))]);
   out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
     '<p class="rec-note">'+(d.b==='WAIT'
-      ? 'مفيش كروس جديد على آخر شمعة مقفولة — محتاج RSI يعدّي 50 مع اتجاه EMA20/EMA50.'
-      : 'من إغلاق آخر شمعة مقفولة: وقف '+STRAT.sl+'×ATR وهدف '+STRAT.tp+'×ATR — نفس قواعد الباكتيست.')+
-      (plan.fast!==plan.slow?(' · EMA20 '+(plan.fast>plan.slow?'فوق':'تحت')+' EMA50'):'')+
+      ? 'مفيش كروس جديد على آخر شمعة مقفولة — محتاج RSI يعدّي 50 مع اتجاه EMA'+P.fast+'/EMA'+P.slow+'.'
+      : 'من إغلاق آخر شمعة مقفولة: وقف '+plan.slP+'×ATR وهدف '+plan.tpP+'×ATR — نفس قواعد الباكتيست.')+
+      (plan.fast!==plan.slow?(' · EMA'+P.fast+' '+(plan.fast>plan.slow?'فوق':'تحت')+' EMA'+P.slow):'')+
       (bf!==1?' · المستويات معايَرة على سعر البروكر':'' )+
       (marketShut()?' · السوق مقفول دلوقتي، فدي آخر شمعة متاحة وهتتأكد بعد الفتح.':'')+'</p>';
   if(stamp) stamp.textContent=plan.t?new Date(plan.t*1000).toLocaleString('ar-EG',
@@ -623,9 +645,10 @@ function orderSave(m){ try{ localStorage.setItem(ORDER_KEY,JSON.stringify(m)); }
 function renderPlan(){
   const out=proEl('planOut'); if(!out) return;
   const stamp=proEl('planStamp');
-  const plan=planFor(GATE_CANDLES);
+  const planProf=profFor(proEl('proInterval')?.value||'H1'), PP=PROFILES[planProf]||STRAT;
+  const plan=planFor(GATE_CANDLES,planProf);
   if(!plan){
-    out.innerHTML='<p class="muted tiny">محتاج '+(STRAT.slow+3)+' شمعة مقفولة على الفريم ده عشان أبني الخطة.</p>';
+    out.innerHTML='<p class="muted tiny">محتاج '+(PP.slow+3)+' شمعة مقفولة على الفريم ده عشان أبني الخطة.</p>';
     if(stamp) stamp.textContent='—';
     return;
   }
@@ -649,7 +672,7 @@ function renderPlan(){
     const ready=(plan.bias==='BUY'||plan.bias==='SELL');
     const long=ready?plan.bias==='BUY':plan.fast>plan.slow;
     const dir=long?1:-1;
-    const x=(typeof rsiCrossLevels==='function')?rsiCrossLevels(sessionBars(GATE_CANDLES)):null;
+    const x=(typeof rsiCrossLevels==='function')?rsiCrossLevels(sessionBars(GATE_CANDLES),planProf):null;
     const trigger=x?((long?x.up:x.down)||null):null;
     const pending=!ready && trigger!==null;
     const blocked=!ready && trigger===null;
@@ -659,8 +682,8 @@ function renderPlan(){
     if(!blocked){
       const entry=ready?r2(plan.entry*bf):r2(trigger*bf);
       od.entry=entry;
-      od.stop=r2(entry-dir*STRAT.sl*A);
-      od.tp=r2(entry+dir*STRAT.tp*A);
+      od.stop=r2(entry-dir*PP.sl*A);
+      od.tp=r2(entry+dir*PP.tp*A);
       od.dist=r2(Math.abs(entry-od.stop));
     }
     store[k]=od; orderSave(store);
@@ -675,9 +698,9 @@ function renderPlan(){
   if(!od.blocked){
     rows.push(['الاتجاه', '<b class="rec-dir '+(od.long?'buy':'sell')+'">'+(od.long?'شراء':'بيع')+'</b>']);
     rows.push(['الدخول', esc(fmt(od.entry))+(od.ready?'':' <i class="tiny">(سعر تحقّق الشرط)</i>')]);
-    rows.push(['الوقف', esc(fmt(od.stop))+' <i class="tiny">('+STRAT.sl+'×ATR = '+esc(fmt(od.dist))+' دولار)</i>']);
-    rows.push(['الهدف', esc(fmt(od.tp))+' <i class="tiny">('+STRAT.tp+'×ATR)</i>']);
-    rows.push(['R:R', esc('1:'+fmt(STRAT.tp/STRAT.sl))]);
+    rows.push(['الوقف', esc(fmt(od.stop))+' <i class="tiny">('+PP.sl+'×ATR = '+esc(fmt(od.dist))+' دولار)</i>']);
+    rows.push(['الهدف', esc(fmt(od.tp))+' <i class="tiny">('+PP.tp+'×ATR)</i>']);
+    rows.push(['R:R', esc('1:'+fmt(PP.tp/PP.sl))]);
     // XAUUSD: 1 lot = 100 oz → 1 USD move = 100 USD per lot.
     const money=r2(bal*riskPct/100);
     const rawLots=od.dist>0?money/(od.dist*100):0;
@@ -717,7 +740,7 @@ function confluenceRows(symbol,force){
     return gateCandles(symbol,tf).then(function(got){
       const cs=got.candles;
       if(!cs || cs.length<100) return {tf:tf,error:'شموع قليلة',source:got.source};
-      const g=gateFromCandles(cs,symbol,tf,got.source), plan=planFor(cs);
+      const prof=profFor(tf), g=gateFromCandles(cs,symbol,tf,got.source,prof), plan=planFor(cs,prof);
       return {tf:tf,bias:plan?plan.bias:'WAIT',entry:plan&&plan.entry,stop:plan&&plan.stop,
         targets:plan&&plan.targets,pf:g.pf,trades:g.trades,pass:g.pass,bars:cs.length,
         at:plan&&plan.t,source:got.source};
@@ -885,26 +908,30 @@ function renderRec(r){
 // broker basis of the live price taken at the moment the button was pressed. The AI only
 // reviews those numbers (it may not invent a level without a numeric reason), so the
 // answer is a studied trade, not a model guess.
-function tradeDraft(candles, tf, bf, live){
-  const plan=planFor(candles);
+function tradeDraft(candles, tf, bf, live, gate){
+  const prof=profFor(tf), P=PROFILES[prof]||STRAT;
+  const plan=planFor(candles,prof);
   if(!plan) return null;
   const r2=v=>+Number(v).toFixed(2);
   const atrB=r2(plan.atr*bf);
   const ready=(plan.bias==='BUY'||plan.bias==='SELL');
   const long=ready?plan.bias==='BUY':plan.fast>plan.slow;
   const dir=long?1:-1;
-  const cross=rsiCrossLevels(sessionBars(candles));
+  const cross=rsiCrossLevels(sessionBars(candles),prof);
   let entry=null, kind='none';
   if(ready){ entry=r2(plan.entry*bf); kind='market'; }
   else if(cross){
     const trig=long?cross.up:cross.down;
     if(trig!=null){ entry=r2(trig*bf); kind='pending'; }
   }
-  const base={tf,plan,ready,long,side:long?'BUY':'SELL',atr:atrB,rsi:plan.rsi,kind,entry,
+  const base={tf,prof,label:P.label||'',plan,ready,long,side:long?'BUY':'SELL',atr:atrB,rsi:plan.rsi,kind,entry,
     live:isFinite(live)?+live.toFixed(2):null,basis_pct:bf===1?null:+((bf-1)*100).toFixed(2),
-    nextLevel:cross?r2(((long?cross.down:cross.up)||plan.close)*bf):null};
+    nextLevel:cross?r2(((long?cross.down:cross.up)||plan.close)*bf):null,
+    gatePass:gate?!!gate.pass:null,hold:(gate&&gate.hold)||null,gateTrades:(gate&&gate.trades)||0};
+  // A frame that fails its own backtest never carries an executable level.
+  if(gate && !gate.pass) return base;
   if(entry==null) return base;
-  const stop=r2(entry-dir*STRAT.sl*atrB), tp=r2(entry+dir*STRAT.tp*atrB);
+  const stop=r2(entry-dir*P.sl*atrB), tp=r2(entry+dir*P.tp*atrB);
   const dist=r2(Math.abs(entry-stop));
   const prefs=planPrefs(), bal=+prefs.bal||0, riskPct=+prefs.risk||0;
   const money=bal*riskPct/100;
@@ -916,7 +943,7 @@ function tradeDraft(candles, tf, bf, live){
   // to state the real % and the balance that would keep the typed one.
   const needBal=(riskPct>0)?r2(riskAt/(riskPct/100)):0;
   const overRisk=bal>0 && riskPct>0 && actualPct>wantPct+0.02;
-  return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(STRAT.tp/STRAT.sl).toFixed(2),
+  return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(P.tp/P.sl).toFixed(2),
     bal,riskPct:actualPct,wantPct,needBal,overRisk,
     gap:(base.live!=null)?r2(entry-base.live):null});
 }
@@ -934,7 +961,8 @@ function renderTrade(t){
   const plan=t.plan||{};
   const gate=t.gate||null;
   const rows=[];
-  rows.push(['الفريم',esc(t.tf)+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
+  rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
+  if(t.hold) rows.push(['المدة المتوقعة','~'+esc(t.hold)+' <i class="tiny">(متوسط '+esc(t.gateTrades)+' صفقة باكتيست)</i>']);
   rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
     :'<b class="rec-merge bad">مرفوض ⛔ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'):'—']);
@@ -943,7 +971,10 @@ function renderTrade(t){
     rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
     rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
-      '<p class="rec-note">مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.</p>';
+      '<p class="rec-note">'+(t.gatePass===false
+        ? 'البوابة رفضت '+esc(t.tf)+' ('+esc(t.label)+') — الباكتيست أقل من PF '+esc(STRAT.minPF)+'، فممنوع أعطيك مستويات تنفيذية عليه. جرّب نمط تاني أو استنى إشارة جديدة.'
+        : 'مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.')+
+      (t.scan?(' · اتفحص: '+esc(t.scan)):'')+'</p>';
     return;
   }
   rows.push(['نوع الدخول',t.kind==='pending'
@@ -951,8 +982,8 @@ function renderTrade(t){
     :'<b class="rec-dir wait">مع فتح الشمعة الجديدة</b>']);
   rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side==='BUY'?'شراء':'بيع')+'</b>']);
   rows.push(['الدخول',esc(fmt(t.entry))+(t.gap!=null&&t.kind==='pending'?(' <i class="tiny">('+(t.gap>0?'+':'')+esc(fmt(t.gap))+' من السعر)</i>'):'')]);
-  rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+STRAT.sl+'×ATR)</i>']);
-  rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+STRAT.tp+'×ATR)</i>']);
+  rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+esc(t.plan.slP)+'×ATR)</i>']);
+  rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+esc(t.plan.tpP)+'×ATR)</i>']);
   rows.push(['R:R',esc('1:'+fmt(t.rr))]);
   rows.push(['حجم المركز',esc(t.lots.toFixed(2))+' لوت → مخاطرة '+(t.overRisk?'<b class="rec-merge bad">':'<b>')+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
   const ai=t.ai;
@@ -965,9 +996,10 @@ function renderTrade(t){
         esc(Array.isArray(ai.targets)?ai.targets.map(fmt).join(' / '):fmt(ai.targets))]);
   }
   let note=t.kind==='pending'
-    ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+STRAT.sl+'×ATR والهدف '+STRAT.tp+'×ATR — نفس قواعد الباكتيست.'
+    ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+esc(t.plan.slP)+'×ATR والهدف '+esc(t.plan.tpP)+'×ATR — نفس قواعد الباكتيست.'
     : 'إشارة على آخر شمعة مقفولة — التنفيذ مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.';
-  if(t.fallbackFrom) note='فريم '+esc(t.fallbackFrom)+' مش مجتاز البوابة، فحسبتلك الصفقة على '+esc(t.tf)+'. '+note;
+  if(t.fallbackFrom) note='فريم '+esc(t.fallbackFrom)+' مش مجتاز البوابة، فحسبتلك الصفقة على '+esc(t.tf)+' ('+esc(t.label)+'). '+note;
+  if(t.scan) note+=' · اتفحص: '+esc(t.scan);
   if(ai&&ai.conditions) note+=' · 🤖 '+esc(fmt(ai.conditions));
   if(ai&&ai.risk) note+=' · ' + esc(fmt(ai.risk));
   const warn=t.overRisk
@@ -993,23 +1025,41 @@ async function proRecommend(){
     }
     if(live==null && typeof GOLD_TICK!=='undefined' && GOLD_TICK.price) live=GOLD_TICK.price;
     // 2) Fresh candles: drop the short cache so the analysis is on today's bars, not an
-    //    old copy, then judge each frame with the same backtest gate.
-    const order=[tf].concat(['H4','D1'].filter(f=>f!==tf));
-    const frames={};
-    for(const f of order){
+    //    old copy. The whole mode is fetched at once and every frame is judged by its own
+    //    studied profile, so a refused frame can never borrow a passing one.
+    const mode=proMode();
+    const want=[tf].concat(MODE_FRAMES[mode]||[]).filter((f,i,a)=>a.indexOf(f)===i);
+    const scans=await Promise.all(want.map(function(f){
       const prev=LIVE_BARS[f];
       LIVE_BARS[f]={at:0,candles:(prev&&prev.candles)||null};
-      const got=await gateCandles(symbol,f);
-      if(!got.candles || got.candles.length<100){ frames[f]={error:'شموع قليلة'}; continue; }
-      frames[f]={candles:got.candles,gate:gateFromCandles(got.candles,symbol,f,got.source)};
-    }
-    const usable=order.filter(f=>frames[f]&&frames[f].candles);
+      return gateCandles(symbol,f).then(function(got){
+        if(!got.candles || got.candles.length<100) return {tf:f,error:'شموع قليلة'};
+        return {tf:f,candles:got.candles,gate:gateFromCandles(got.candles,symbol,f,got.source,profFor(f))};
+      }).catch(function(e){ return {tf:f,error:(e&&e.message)||'فشل التحميل'}; });
+    }));
+    const frames={};
+    scans.forEach(function(r){ frames[r.tf]=r; });
+    const usable=want.filter(f=>frames[f]&&frames[f].candles);
     if(!usable.length){
       if(out) out.innerHTML='<p class="muted tiny">مش قادر أجيب شموع كفاية دلوقتي — جرّب تاني بعد لحظات.</p>';
       return;
     }
-    const pick=usable.find(f=>frames[f].gate.pass)||usable[0];
-    const got=frames[pick], candles=got.candles;
+    // 3) One draft per frame, quoted on the broker basis so the levels match the price on
+    //    screen. A refused frame comes back with no levels at all, so only a studied setup
+    //    can be actionable; when nothing is, the best gate still shows why it stayed empty.
+    const drafts=usable.map(function(f){
+      const cs=frames[f].candles, last=cs[cs.length-1];
+      const bfx=(live&&last&&last.c>0)?+((live/last.c).toFixed(4)):1;
+      const d=tradeDraft(cs,f,bfx,live,frames[f].gate);
+      return d?Object.assign(d,{gate:frames[f].gate}):null;
+    }).filter(Boolean);
+    const byPf=function(a,b){ return (b.gate.pass?1:0)-(a.gate.pass?1:0)||b.gate.pf-a.gate.pf; };
+    const draft=drafts.filter(d=>d.entry!=null).sort(byPf)[0]||drafts.slice().sort(byPf)[0];
+    if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
+    const pick=draft.tf, got=frames[pick], candles=got.candles;
+    draft.scan=usable.map(function(f){ const g=frames[f].gate;
+      return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ');
+    if(pick!==tf) draft.fallbackFrom=tf;
     // The plan card belongs to the frame the user picked. Only when the trade is built on
     // that same frame do we refresh its shared candles; an alternative frame is shown on
     // its own inside the trade card, never as if it were the selected frame's plan.
@@ -1018,14 +1068,6 @@ async function proRecommend(){
       GATE_CACHE={key:symbol+':'+tf,at:Date.now(),data:got.gate};
       renderGate(got.gate); renderRules(); renderPlan();
     }
-    // 3) Quote the rules' levels on the broker basis so they match the price on screen.
-    const lastC=candles[candles.length-1];
-    let bf=1;
-    if(live&&lastC&&lastC.c>0) bf=+((live/lastC.c).toFixed(4));
-    const draft=tradeDraft(candles,pick,bf,live);
-    if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(pick)+' عشان أبني الصفقة.</p>'; return; }
-    draft.gate=got.gate;
-    if(pick!==tf) draft.fallbackFrom=tf;
     renderTrade(draft);
     // 4) Hand the numbers to the AI for review; it may only change them with a reason.
     const models=proSortedModels();
@@ -1038,14 +1080,16 @@ async function proRecommend(){
     // The model used to read the rejected selected frame's gate (H1 PF 0.82) and reject a
     // perfectly passing H4 trade, so the gate it sees is the one the trade was built on.
     ctx.quality_gate={pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades,
-      frame:pick,minPF:STRAT.minPF,minTrades:STRAT.minTrades,
+      frame:pick,profile:draft.prof,label:draft.label,avg_hold:draft.hold,
+      minPF:STRAT.minPF,minTrades:STRAT.minTrades,
       note:pick!==tf?('فريم '+tf+' اللي المستخدم مختاره مش مجتاز البوابة، والصفقة محسوبة على '+pick+' المجتاز'):null};
     ctx.trade_draft=draft.entry==null
       ? {frame:pick,bias:draft.side,rsi:draft.rsi,atr:draft.atr,next_level:draft.nextLevel,note:'no valid entry level on the newest closed bar'}
-      : {frame:pick,side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
+      : {frame:pick,profile:draft.prof,setup:draft.label,expected_hold:draft.hold,
+         side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
-    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. راجع الصفقة بالأرقام: هل الاتجاه متوافق مع EMA20/EMA50 وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. راجع الصفقة بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
     let ai=null, model=null;
@@ -1387,6 +1431,7 @@ function proInit(){
     sel.value=(proPrefs().symbol)||'XAUUSD';
   }
   const iv=proEl('proInterval'); if(iv) iv.value=(proPrefs().interval)||'H1';
+  const md=proEl('proMode'); if(md) md.value=proMode();
   proFillModels();
   const q=proEl('quickPrompts');
   if(q) q.innerHTML=PRO_PROMPTS.map(x=>'<button onclick="proSend(this.querySelector(\'span\').textContent)">'+
@@ -1435,11 +1480,11 @@ function proInit(){
   tickSession();
   if(SESSION_TIMER) clearInterval(SESSION_TIMER);
   SESSION_TIMER=setInterval(tickSession,20000);
-  [proEl('proSymbol'),proEl('proInterval'),proEl('proModel')].forEach(n=>{
+  [proEl('proSymbol'),proEl('proInterval'),proEl('proModel'),proEl('proMode')].forEach(n=>{
     if(n) n.addEventListener('change',()=>{
       const prefs=proPrefs();
       prefs.symbol=proEl('proSymbol')?.value; prefs.interval=proEl('proInterval')?.value;
-      prefs.model=proEl('proModel')?.value; proSavePrefs(prefs);
+      prefs.model=proEl('proModel')?.value; prefs.mode=proEl('proMode')?.value||'auto'; proSavePrefs(prefs);
       localStorage.removeItem(proSignalKey(prefs.symbol||'XAUUSD',prefs.interval||'H1'));
     });
   });

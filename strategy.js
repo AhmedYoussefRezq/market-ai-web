@@ -3,18 +3,35 @@
 (function (root) {
   var STRAT = { fast: 20, slow: 50, rsi: 14, atr: 14, sl: 2, tp: 4, cost: 0.00005, minTrades: 20, minPF: 1.2 };
 
-  function stratSeries(cs) {
+  /* Two studied versions of the same rule. `swing` is the shipped default and is the
+     profile every number in scripts/verify_strategy.js was pinned with, so it must not
+     move. `fast` was chosen from the saved history, not from taste: on H4 it is the most
+     stable variant (PF 1.42, quarters 1.32/1.50/1.56/1.33, every year above 1.0) and it
+     holds ~5.5 H4 bars (~22h) instead of ~5 days, which is the short-term trade the app
+     previously could not offer. A profile is a complete rule, so a trade level is always
+     quotable: the entry, stop and target belong to the same backtest that judged them. */
+  var PROFILES = {
+    swing: { key: 'swing', label: 'سوينج', fast: 20, slow: 50, rsi: 14, atr: 14, sl: 2, tp: 4 },
+    fast: { key: 'fast', label: 'قصير المدى', fast: 13, slow: 34, rsi: 14, atr: 14, sl: 2.5, tp: 3.75 }
+  };
+  function profileOf(p) {
+    if (!p) return STRAT;
+    return typeof p === 'string' ? (PROFILES[p] || STRAT) : p;
+  }
+
+  function stratSeries(cs, profile) {
+    const P = profileOf(profile);
     const n = cs.length;
     const emaF = new Array(n).fill(null), emaS = new Array(n).fill(null),
       rsiA = new Array(n).fill(null), atrA = new Array(n).fill(null);
     if (!n) return { emaF, emaS, rsiA, atrA };
     let ef = cs[0].c, es = cs[0].c;
-    const kf = 2 / (STRAT.fast + 1), ks = 2 / (STRAT.slow + 1);
+    const kf = 2 / (P.fast + 1), ks = 2 / (P.slow + 1);
     for (let i = 0; i < n; i++) {
       if (i) { ef = cs[i].c * kf + ef * (1 - kf); es = cs[i].c * ks + es * (1 - ks); }
       emaF[i] = ef; emaS[i] = es;
     }
-    const p = STRAT.rsi;
+    const p = P.rsi;
     if (n > p) {
       let g = 0, l = 0;
       for (let i = 1; i <= p; i++) { const d = cs[i].c - cs[i - 1].c; g += Math.max(d, 0); l += Math.max(-d, 0); }
@@ -25,7 +42,7 @@
         rsiA[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
       }
     }
-    const ap = STRAT.atr;
+    const ap = P.atr;
     if (n > ap) {
       const tr = i => Math.max(cs[i].h - cs[i].l, Math.abs(cs[i].h - cs[i - 1].c), Math.abs(cs[i].l - cs[i - 1].c));
       let sum = 0; for (let i = 1; i <= ap; i++) sum += tr(i);
@@ -37,16 +54,17 @@
 
   // ATR keyed by bar open time: a session-filtered series can still size its stops
   // from the unsplit volatility, so closed-market gaps never widen them.
-  function atrLookup(cs) {
+  function atrLookup(cs, profile) {
     const map = new Map();
     if (!cs || !cs.length) return map;
-    const { atrA } = stratSeries(cs);
+    const { atrA } = stratSeries(cs, profile);
     for (let i = 0; i < cs.length; i++) if (atrA[i]) map.set(cs[i].t, atrA[i]);
     return map;
   }
 
-  function backtest(cs, atrMap) {
-    const n = cs.length, { emaF, emaS, rsiA, atrA } = stratSeries(cs);
+  function backtest(cs, atrMap, profile) {
+    const P = profileOf(profile);
+    const n = cs.length, { emaF, emaS, rsiA, atrA } = stratSeries(cs, P);
     const atrAt = i => (atrMap ? atrMap.get(cs[i].t) : atrA[i]);
     const trades = []; let pos = null;
     const cost = p => p * STRAT.cost;
@@ -58,7 +76,7 @@
         bars: i - pos.i, reason, t: cs[pos.i].t });
       pos = null;
     }
-    for (let i = STRAT.slow + 2; i < n - 1; i++) {
+    for (let i = P.slow + 2; i < n - 1; i++) {
       if (pos && i >= pos.i) {
         const b = cs[i], long = pos.side === 'BUY';
         const hitSL = long ? b.l <= pos.sl : b.h >= pos.sl;
@@ -79,10 +97,10 @@
         const next = cs[i + 1];
         if (up && emaF[i] > emaS[i]) {
           const entry = next.o + cost(next.o);
-          pos = { side: 'BUY', i: i + 1, entry, sl: entry - STRAT.sl * atr, tp: entry + STRAT.tp * atr };
+          pos = { side: 'BUY', i: i + 1, entry, sl: entry - P.sl * atr, tp: entry + P.tp * atr };
         } else if (dn && emaF[i] < emaS[i]) {
           const entry = next.o - cost(next.o);
-          pos = { side: 'SELL', i: i + 1, entry, sl: entry + STRAT.sl * atr, tp: entry - STRAT.tp * atr };
+          pos = { side: 'SELL', i: i + 1, entry, sl: entry + P.sl * atr, tp: entry - P.tp * atr };
         }
       }
     }
@@ -120,37 +138,41 @@
   }
 
   // The setup the strategy would have taken on the newest closed bar.
-  function strategySignal(cs, atrMap) {
-    if (!cs || cs.length < STRAT.slow + 3) return null;
+  function strategySignal(cs, atrMap, profile) {
+    const P = profileOf(profile);
+    if (!cs || cs.length < P.slow + 3) return null;
     const i = cs.length - 1;
-    return signalAt(cs, stratSeries(cs), atrMap ? atrMap.get(cs[i].t) : undefined);
+    return signalAt(cs, stratSeries(cs, P), atrMap ? atrMap.get(cs[i].t) : undefined);
   }
 
   // Concrete plan for the newest closed bar: the same stop/target rules the
-  // backtest trades (2×ATR stop, 4×ATR target), or WAIT when there is no fresh cross.
-  function strategyPlan(cs, atrMap) {
-    if (!cs || cs.length < STRAT.slow + 3) return null;
-    const s = stratSeries(cs), i = cs.length - 1;
+  // backtest trades (sl×ATR stop, tp×ATR target), or WAIT when there is no fresh cross.
+  function strategyPlan(cs, atrMap, profile) {
+    const P = profileOf(profile);
+    if (!cs || cs.length < P.slow + 3) return null;
+    const s = stratSeries(cs, P), i = cs.length - 1;
     const A = atrMap ? atrMap.get(cs[i].t) : s.atrA[i];
     if (s.rsiA[i - 1] === null || s.rsiA[i] === null || !A) return null;
     const r2 = v => +Number(v).toFixed(2);
     const base = { atr: r2(A), close: r2(cs[i].c), t: cs[i].t, bar: cs[i].t,
-      rsi: +s.rsiA[i].toFixed(1), fast: r2(s.emaF[i]), slow: r2(s.emaS[i]) };
+      rsi: +s.rsiA[i].toFixed(1), fast: r2(s.emaF[i]), slow: r2(s.emaS[i]),
+      slP: P.sl, tpP: P.tp, profile: P.key || null };
     const sig = signalAt(cs, s, A);
     if (!sig) return Object.assign({ bias: 'WAIT', entry: null, stop: null, targets: null, rr: null }, base);
     const dir = sig.bias === 'BUY' ? 1 : -1, entry = cs[i].c;
     return Object.assign({ bias: sig.bias, entry: r2(entry),
-      stop: r2(entry - dir * STRAT.sl * A),
-      targets: [r2(entry + dir * STRAT.tp * A)],
-      rr: +(STRAT.tp / STRAT.sl).toFixed(1) }, base);
+      stop: r2(entry - dir * P.sl * A),
+      targets: [r2(entry + dir * P.tp * A)],
+      rr: +(P.tp / P.sl).toFixed(1) }, base);
   }
 
   // The close that makes the next Wilder RSI land exactly on 50. It turns "wait for
   // a cross" into a price a pending order can sit on: RSI=50 whenever the next move
   // equals (p-1)·(avgLoss - avgGain), so only one of the two directions is reachable.
-  function rsiCrossLevels(cs) {
-    if (!cs || cs.length < STRAT.slow + 3) return null;
-    const p = STRAT.rsi, n = cs.length;
+  function rsiCrossLevels(cs, profile) {
+    const P = profileOf(profile);
+    if (!cs || cs.length < P.slow + 3) return null;
+    const p = P.rsi, n = cs.length;
     let g = 0, l = 0;
     for (let i = 1; i <= p; i++) { const d = cs[i].c - cs[i - 1].c; g += Math.max(d, 0); l += Math.max(-d, 0); }
     g /= p; l /= p;
@@ -164,14 +186,15 @@
       up: step > 0 ? r2(last + step) : null, down: step < 0 ? r2(last + step) : null };
   }
 
-  function gateVerdict(cs, atrMap) {
-    const stats = stratStats(backtest(cs, atrMap));
+  function gateVerdict(cs, atrMap, profile) {
+    const stats = stratStats(backtest(cs, atrMap, profile));
     return { pass: stats.trades >= STRAT.minTrades && stats.profit_factor >= STRAT.minPF,
       trades: stats.trades, pf: stats.profit_factor, bars: cs.length,
       minPF: STRAT.minPF, minTrades: STRAT.minTrades };
   }
 
-  var api = { STRAT, stratSeries, atrLookup, backtest, stratStats, strategySignal, strategyPlan, rsiCrossLevels, gateVerdict };
+  var api = { STRAT, PROFILES, profileOf, stratSeries, atrLookup, backtest, stratStats, strategySignal,
+    strategyPlan, rsiCrossLevels, gateVerdict };
   if (typeof module === 'object' && module.exports) module.exports = api;
   Object.assign(root, api);
 })(typeof globalThis !== 'undefined' ? globalThis : self);

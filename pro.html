@@ -45,6 +45,9 @@
     <option value="M15">M15</option><option value="M30">M30</option>
     <option value="H1" selected>H1</option><option value="H4">H4</option><option value="D1">D1</option>
   </select></label>
+  <label>النمط<select id="proMode">
+    <option value="auto">تلقائي (الأفضل)</option><option value="fast">قصير المدى · H4</option><option value="swing">سوينج · D1</option>
+  </select></label>
   <label>الموديل<select id="proModel"></select></label>
   <label class="switch"><input type="checkbox" id="proHarmony"><span class="track"></span><span>تناغم</span></label>
   <label class="switch"><input type="checkbox" id="proAuto" onchange="toggleAuto()"><span class="track"></span><span>تلقائي</span></label>
@@ -141,9 +144,9 @@
 </div>
 
 <script src="session.js?v=2"></script>
-<script src="strategy.js?v=3"></script>
+<script src="strategy.js?v=4"></script>
 <script src="history.js?v=1"></script>
 <script src="app.js?v=27"></script>
-<script src="pro.js?v=59"></script>
+<script src="pro.js?v=60"></script>
 </body>
 </html>
