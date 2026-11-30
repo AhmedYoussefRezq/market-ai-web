@@ -10,18 +10,49 @@ const { candles: historyBars } = require('../history.js');
 
 const ROOT = path.join(__dirname, '..');
 const TF = (process.env.ALERT_TF || 'D1').toUpperCase();
-const STEP = { H1: 3600, H4: 14400, D1: 86400 }[TF] || 86400;
-const INTERVAL = { H1: '1h', H4: '4h', D1: '1d' }[TF] || '1d';
+const STEP = { M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 }[TF] || 86400;
+const INTERVAL = { M15: '15m', M30: '30m', H1: '1h', H4: '4h', D1: '1d' }[TF] || '1d';
 const STATE = path.join(__dirname, '.state.json');
 const round = (n, d = 2) => Number(n).toFixed(d);
 
+/* Binance answers HTTP 451 to GitHub's runners (US-hosted), which silently killed
+   every alert. The same PAXG candles are served by Binance's public data mirror and
+   by OKX, so the runner tries each in turn and logs which one answered. */
+const OKX_BAR = { M15: '15m', M30: '30m', H1: '1H', H4: '4H', D1: '1D' };
+const SOURCES = [
+  {
+    name: 'binance',
+    url: () => `https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${INTERVAL}&limit=1000`,
+    parse: rows => Array.isArray(rows) ? rows.map(k => ({ t: Math.floor(Number(k[0]) / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4] })) : null,
+  },
+  {
+    name: 'binance-vision',
+    url: () => `https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=${INTERVAL}&limit=1000`,
+    parse: rows => Array.isArray(rows) ? rows.map(k => ({ t: Math.floor(Number(k[0]) / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4] })) : null,
+  },
+  {
+    name: 'okx',
+    url: () => `https://www.okx.com/api/v5/market/candles?instId=PAXG-USDT&bar=${OKX_BAR[TF] || '1D'}&limit=300`,
+    // OKX returns newest first: [ts, open, high, low, close, ...]
+    parse: d => Array.isArray(d && d.data) ? d.data.slice().reverse().map(k => ({ t: Math.floor(Number(k[0]) / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4] })) : null,
+  },
+];
 async function liveCandles() {
-  const url = `https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=${INTERVAL}&limit=1000`;
-  const r = await fetch(url, { headers: { 'User-Agent': 'market-ai-alert' } });
-  if (!r.ok) throw new Error('binance HTTP ' + r.status);
-  const rows = await r.json();
-  if (!Array.isArray(rows)) throw new Error('binance: unexpected payload');
-  return rows.map(k => ({ t: Math.floor(Number(k[0]) / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4] }));
+  const failures = [];
+  for (const src of SOURCES) {
+    try {
+      const r = await fetch(src.url(), { headers: { 'User-Agent': 'market-ai-alert' } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const bars = src.parse(await r.json());
+      if (!bars || bars.length < 60) throw new Error('thin payload');
+      if (!bars.every(b => isFinite(b.c) && b.c > 0)) throw new Error('bad rows');
+      console.log(`candles: ${src.name} (${bars.length} bars)`);
+      return bars;
+    } catch (e) {
+      failures.push(`${src.name}: ${e && e.message}`);
+    }
+  }
+  throw new Error('no candle source worked — ' + failures.join(' | '));
 }
 
 function historyCandles() {
