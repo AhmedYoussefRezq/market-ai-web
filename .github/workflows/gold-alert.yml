@@ -1,13 +1,14 @@
 name: Gold entry alert
 
-# GitHub throttles short crons hard on free repos: `*/5 * * * *` was firing a
-# handful of times a day, not every 5 minutes, so the channel looked dead. The
-# alert itself reads the newest CLOSED daily bar, which changes once a day, so an
-# hourly check is enough and is honoured far more reliably. For true 5-minute
-# polling, trigger this workflow from an external scheduler instead of a cron.
+# Every 15 minutes so a touch of the frozen H4 pending order reaches the phone
+# within a quarter of an hour (the newest wick is checked too, so a spike that
+# happened between runs is not lost). GitHub throttles crons harder the tighter
+# they are: `*/5 * * * *` fired only a handful of times a day on a free repo,
+# while 15-minute schedules are honoured reliably. Duplicates are impossible at
+# any frequency: a signal is sent once per closed bar and an order level once.
 on:
   schedule:
-    - cron: '5 * * * *'
+    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -48,6 +49,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_SERVER: ${{ vars.NTFY_SERVER }}
           ALERT_TF: ${{ vars.ALERT_TF }}
+          ORDER_TF: ${{ vars.ORDER_TF }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           AI_MODEL: ${{ vars.AI_MODEL }}
         run: node push/check.js
