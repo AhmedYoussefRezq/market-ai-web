@@ -880,53 +880,167 @@ function renderRec(r){
     '<p class="rec-note">'+esc(fmt(r.conditions||r.wait_conditions))+' · '+esc(fmt(r.risk||r.risk_note))+
       (r.symbol?(' · '+esc(r.symbol)+' / '+esc(r.tf||'')):'')+'</p>';
 }
+/* ---------- «توليد»: live price → rules → AI review → one concrete trade ---------- */
+// The trade is built from the backtested rules on the newest CLOSED bar, quoted on the
+// broker basis of the live price taken at the moment the button was pressed. The AI only
+// reviews those numbers (it may not invent a level without a numeric reason), so the
+// answer is a studied trade, not a model guess.
+function tradeDraft(candles, tf, bf, live){
+  const plan=planFor(candles);
+  if(!plan) return null;
+  const r2=v=>+Number(v).toFixed(2);
+  const atrB=r2(plan.atr*bf);
+  const ready=(plan.bias==='BUY'||plan.bias==='SELL');
+  const long=ready?plan.bias==='BUY':plan.fast>plan.slow;
+  const dir=long?1:-1;
+  const cross=rsiCrossLevels(sessionBars(candles));
+  let entry=null, kind='none';
+  if(ready){ entry=r2(plan.entry*bf); kind='market'; }
+  else if(cross){
+    const trig=long?cross.up:cross.down;
+    if(trig!=null){ entry=r2(trig*bf); kind='pending'; }
+  }
+  const base={tf,plan,ready,long,side:long?'BUY':'SELL',atr:atrB,rsi:plan.rsi,kind,entry,
+    live:isFinite(live)?+live.toFixed(2):null,basis_pct:bf===1?null:+((bf-1)*100).toFixed(2),
+    nextLevel:cross?r2(((long?cross.down:cross.up)||plan.close)*bf):null};
+  if(entry==null) return base;
+  const stop=r2(entry-dir*STRAT.sl*atrB), tp=r2(entry+dir*STRAT.tp*atrB);
+  const dist=r2(Math.abs(entry-stop));
+  const prefs=planPrefs(), bal=+prefs.bal||0, riskPct=+prefs.risk||0;
+  const money=bal*riskPct/100;
+  const rawLots=dist>0?money/(dist*100):0;
+  const lots=Math.max(0.01,Math.floor(rawLots*100)/100);
+  const riskAt=r2(dist*lots*100);
+  return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(STRAT.tp/STRAT.sl).toFixed(2),
+    bal,riskPct:r2(bal>0?riskAt/bal*100:0),gap:(base.live!=null)?r2(entry-base.live):null,
+    tiny:rawLots<0.01});
+}
+function renderTrade(t){
+  const out=proEl('recOut'); if(!out) return;
+  if(!t){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
+  const plan=t.plan||{};
+  const gate=t.gate||null;
+  const rows=[];
+  rows.push(['الفريم',esc(t.tf)+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
+  rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
+  rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
+    :'<b class="rec-merge bad">مرفوض ⛔ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'):'—']);
+  if(t.entry==null){
+    rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side)+' (اتجاه فقط)</b>']);
+    rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
+    rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
+    out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
+      '<p class="rec-note">مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.</p>';
+    return;
+  }
+  rows.push(['نوع الدخول',t.kind==='pending'
+    ?'<b class="rec-dir wait">أمر معلّق</b> <i class="tiny">'+esc(t.side)+' عند '+esc(fmt(t.entry))+'</i>'
+    :'<b class="rec-dir wait">مع فتح الشمعة الجديدة</b>']);
+  rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side==='BUY'?'شراء':'بيع')+'</b>']);
+  rows.push(['الدخول',esc(fmt(t.entry))+(t.gap!=null&&t.kind==='pending'?(' <i class="tiny">('+(t.gap>0?'+':'')+esc(fmt(t.gap))+' من السعر)</i>'):'')]);
+  rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+STRAT.sl+'×ATR)</i>']);
+  rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+STRAT.tp+'×ATR)</i>']);
+  rows.push(['R:R',esc('1:'+fmt(t.rr))]);
+  rows.push(['حجم المركز',esc(t.lots.toFixed(2))+' لوت → مخاطرة <b>'+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
+  const ai=t.ai;
+  if(ai&&ai.verdict){
+    const okV=/اعتمد|موافق|agree/i.test(String(ai.verdict));
+    rows.push(['رأي الـAI','<b class="rec-merge '+(okV?'ok':'part')+'">'+esc(ai.verdict)+'</b>'+(ai._model?(' <i class="tiny">'+esc(ai._model)+'</i>'):'')]);
+  }
+  let note=t.kind==='pending'
+    ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+STRAT.sl+'×ATR والهدف '+STRAT.tp+'×ATR — نفس قواعد الباكتيست.'
+    : 'إشارة على آخر شمعة مقفولة — التنفيذ مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.';
+  if(t.fallbackFrom) note='فريم '+esc(t.fallbackFrom)+' مش مجتاز البوابة، فحسبتلك الصفقة على '+esc(t.tf)+'. '+note;
+  if(ai&&ai.conditions) note+=' · 🤖 '+esc(fmt(ai.conditions));
+  if(ai&&ai.risk) note+=' · ' + esc(fmt(ai.risk));
+  if(t.tiny) note+=' ⚠️ أقل حجم 0.01 لوت بيخاطر '+esc(fmt(t.riskAt))+'$ = '+esc(fmt(t.riskPct))+'% من الحساب.';
+  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
+    '<p class="rec-note">'+note+'</p>';
+}
 async function proRecommend(){
   if(PRO_BUSY) return;
+  PRO_BUSY=true;
   const btn=proEl('recBtn'); if(btn) btn.disabled=true;
+  const out=proEl('recOut');
+  if(out) out.innerHTML='<p class="muted tiny">بجيب السعر الحالي وبحلّل الشموع المقفولة…</p>';
   err('');
-  // Quality gate first: no recommendation on a weak backtested setup.
-  const gate=await ensureGate();
-  renderGate(gate);
-  // A rejected timeframe still gets an analysis — but no executable levels, because
-  // the rules have no edge there to stand behind.
-  const weak=!gate.pass;
-  const chosen=proActiveModels()[0];
-  const all=proSortedModels();
-  const models=(chosen?[chosen,...all.filter(p=>p!==chosen)]:all).slice(0,3);
-  if(!models.length){ proConnect(); if(btn) btn.disabled=false; return; }
-  if(!PRO_CTX||Date.now()-PRO_CTX_AT>10*60*1000){
-    try{ PRO_CTX=await buildProContext(); PRO_CTX_AT=Date.now(); refreshContext(); }catch(e){}
-  }
-  await ensureWebSearch(true);
-  const q=weak
-    ? 'الفريم ده فشل في بوابة الباكتيست (PF أقل من الحد). حلّل السوق من السياق المرفق فقط وأرجع JSON بالحقول: bias (BUY أو SELL أو WAIT)، conditions، risk. ممنوع أي مستويات دخول/وقف/هدف وممنوع وعود ربح.'
-    : 'أعطني توصية عملية مبنية على السياق المرفق فقط. أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، entry، stop، targets (مصفوفة)، rr، conditions، risk. مفيش وعود ربح.';
-  const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
-    {role:'user',content:JSON.stringify({question:q,context:PRO_CTX})}];
-  let rec=null;
-  for(const p of models.slice(0,3)){
-    const r=await proCallChat(p,messages,null);
-    if(r.ok) markProviderOK(p); else markProviderFail(p);
-    if(r.ok){ const o=parseJSON(r.text); if(o&&o.bias){ rec=o; rec._model=p.name; break; } }
-  }
-  if(rec){
-    rec.symbol=proEl('proSymbol')?.value||'XAUUSD';
-    rec.tf=proEl('proInterval')?.value||'H1';
-    if(weak){
-      // Strip anything that looks like an executable level.
-      rec._weak=true; delete rec.entry; delete rec.stop; delete rec.targets; delete rec.rr;
-      delete rec.entry_zone; delete rec.stop_loss; delete rec.take_profit; delete rec.risk_reward;
-      rec.conditions='⛔ البوابة رافضة على '+rec.tf+' (PF '+(gate.error?esc(gate.error):esc(gate.pf))+' · '+esc(gate.trades)+' صفقة) — تحليل استكشافي بدون مستويات. '+(rec.conditions||'');
-      err('تحليل استكشافي من '+rec._model+' — فريم '+rec.tf+' مش مجتاز البوابة، مفيش مستويات تنفيذية.');
-    }else{
-      err('اتعملت توصية جديدة من '+rec._model+' ('+rec.symbol+' / '+rec.tf+').');
+  try{
+    const symbol=proEl('proSymbol')?.value||'XAUUSD';
+    const tf=proEl('proInterval')?.value||'H1';
+    // 1) The price at the moment of pressing, straight from the dealer feed.
+    let live=null;
+    if(symbol==='XAUUSD'&&typeof refreshGoldTick==='function'){
+      try{ const q=await refreshGoldTick(); if(q&&q.price) live=q.price; }catch(e){}
     }
-    proSaveRec(rec); renderRec(rec);
+    if(live==null && typeof GOLD_TICK!=='undefined' && GOLD_TICK.price) live=GOLD_TICK.price;
+    // 2) Fresh candles: drop the short cache so the analysis is on today's bars, not an
+    //    old copy, then judge each frame with the same backtest gate.
+    const order=[tf].concat(['H4','D1'].filter(f=>f!==tf));
+    const frames={};
+    for(const f of order){
+      const prev=LIVE_BARS[f];
+      LIVE_BARS[f]={at:0,candles:(prev&&prev.candles)||null};
+      const got=await gateCandles(symbol,f);
+      if(!got.candles || got.candles.length<100){ frames[f]={error:'شموع قليلة'}; continue; }
+      frames[f]={candles:got.candles,gate:gateFromCandles(got.candles,symbol,f,got.source)};
+    }
+    const usable=order.filter(f=>frames[f]&&frames[f].candles);
+    if(!usable.length){
+      if(out) out.innerHTML='<p class="muted tiny">مش قادر أجيب شموع كفاية دلوقتي — جرّب تاني بعد لحظات.</p>';
+      return;
+    }
+    const pick=usable.find(f=>frames[f].gate.pass)||usable[0];
+    const got=frames[pick], candles=got.candles;
+    GATE_CANDLES=candles;
+    GATE_CACHE={key:symbol+':'+pick,at:Date.now(),data:got.gate};
+    renderGate(got.gate); renderRules(); renderPlan();
+    // 3) Quote the rules' levels on the broker basis so they match the price on screen.
+    const lastC=candles[candles.length-1];
+    let bf=1;
+    if(live&&lastC&&lastC.c>0) bf=+((live/lastC.c).toFixed(4));
+    const draft=tradeDraft(candles,pick,bf,live);
+    if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(pick)+' عشان أبني الصفقة.</p>'; return; }
+    draft.gate=got.gate;
+    if(pick!==tf) draft.fallbackFrom=tf;
+    renderTrade(draft);
+    // 4) Hand the numbers to the AI for review; it may only change them with a reason.
+    const models=proSortedModels();
+    if(!models.length){ err('الصفقة اتحسبت من القواعد — اربط موديل AI عشان يراجعها كمان.'); return; }
+    const ctx=await buildProContext(true);
+    ctx.live_price=live;
+    ctx.analysis_frame=pick;
+    ctx.strategy_signal=null;
+    ctx.trade_draft=draft.entry==null
+      ? {frame:pick,bias:draft.side,rsi:draft.rsi,atr:draft.atr,next_level:draft.nextLevel,note:'no valid entry level on the newest closed bar'}
+      : {frame:pick,side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
+         rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
+         live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
+    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. راجع الصفقة بالأرقام: هل الاتجاه متوافق مع EMA20/EMA50 وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
+      {role:'user',content:JSON.stringify({question:q,context:ctx})}];
+    let ai=null, model=null;
+    for(const p of models.slice(0,3)){
+      const r=await proCallChat(p,messages,null);
+      if(r.ok) markProviderOK(p); else markProviderFail(p);
+      if(r.ok){ const o=parseJSON(r.text); if(o&&o.bias){ ai=o; model=p.name; break; } }
+    }
+    if(ai){
+      ai._model=model; ai.symbol=symbol; ai.tf=pick;
+      draft.ai=ai;
+      proSaveRec(Object.assign({},ai,{_trade:{entry:draft.entry,stop:draft.stop,tp:draft.tp,lots:draft.lots,tf:pick}}));
+      renderTrade(draft);
+      err('صفقة '+draft.side+' على '+pick+' — الـAI ('+model+'): '+(ai.verdict||ai.bias)+'.');
+    }else{
+      err('الصفقة اتحسبت من القواعد، لكن الـAI مرجعش رأي — جرّب موديل تاني.');
+    }
+  }catch(e){
+    err('فشل توليد الصفقة: '+(e&&e.message||e));
+    if(out) out.innerHTML='<p class="muted tiny">حصل خطأ وأنا بجيب السعر/الشموع — اضغط «توليد» تاني.</p>';
+  }finally{
+    PRO_BUSY=false;
+    if(btn) btn.disabled=false;
   }
-  else err('ما قدرتش أطلع توصية — جرّب تاني بعد ما تربط مزود شغال.');
-  if(btn) btn.disabled=false;
 }
-
 /* ---------- chat engine ---------- */
 async function proCallChat(p,messages,onChunk){
   const started=Date.now(), url=p.base_url.replace(/\/$/,'')+'/chat/completions';
