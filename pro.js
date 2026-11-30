@@ -933,16 +933,27 @@ function journalLoad(){
 function journalSave(items){
   try{ localStorage.setItem(JOURNAL_KEY,JSON.stringify({v:1,items:items.slice(0,JOURNAL_MAX)})); return true; }catch(e){ return false; }
 }
+function smcAligned(side, smc){
+  if(!smc) return false;
+  const trendOk = (side==='BUY' && smc.trend==='up') || (side==='SELL' && smc.trend==='down');
+  if(!trendOk) return false;
+  const hasOB = Array.isArray(smc.orderBlocks) && smc.orderBlocks.some(o=>(side==='BUY'?o.type==='bull':o.type==='bear') && !o.mitigated);
+  const hasFVG = Array.isArray(smc.fvg) && smc.fvg.some(g=>(side==='BUY'?g.type==='bull':g.type==='bear') && !g.filled);
+  const hasSweep = Array.isArray(smc.liquidity&&smc.liquidity.sweeps) && smc.liquidity.sweeps.some(s=>(side==='BUY'?s.type==='low_sweep':s.type==='high_sweep'));
+  return hasOB || hasFVG || hasSweep;
+}
 function journalAdd(d){
   const sym=proEl('proSymbol')?.value||'XAUUSD';
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
   const items=journalLoad(), last=items[0];
   if(last && last.tf===d.tf && last.side===d.side && last.entry===d.entry && Date.now()-last.at<2*3600*1000) return last;
   const barT=(GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0;
+  const smc=PRO_SMC||null;
   const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
     kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,
     gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',barT,
     bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
+    smcAligned:smcAligned(d.side,smc),smcTrend:smc?smc.trend:null,smcZone:smc&&(smc.premiumDiscount?smc.premiumDiscount.currentZone:null),
     r:null,pnl:null,closedAt:null,lastBarT:barT};
   items.unshift(it); journalSave(items); journalRender(); return it;
 }
@@ -994,9 +1005,12 @@ function journalRender(){
   const box=proEl('journalOut'), st=proEl('journalStats'); if(!box) return;
   const items=journalLoad(), done=items.filter(i=>i.r!==null&&i.status!=='expired');
   const wins=done.filter(i=>i.r>0).length, netR=done.reduce((a,i)=>a+(i.r||0),0);
+  const smcDone=done.filter(i=>i.smcAligned);
+  const smcWins=smcDone.filter(i=>i.r>0).length;
   if(st) st.innerHTML=[['مغلقة',String(done.length)],
     ['نجاح',done.length?Math.round(wins/done.length*100)+'%':'—'],
-    ['صافي R',(netR>0?'+':'')+netR.toFixed(1)]]
+    ['صافي R',(netR>0?'+':'')+netR.toFixed(1)],
+    ['SMC-aligned', smcDone.length?(smcWins+'/'+smcDone.length+' ('+Math.round(smcWins/smcDone.length*100)+'%)'):'—']]
     .map(x=>'<div><b>'+esc(x[1])+'</b><span>'+x[0]+'</span></div>').join('');
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
   const chip=proEl('journalChip');
@@ -1156,6 +1170,7 @@ function renderTrade(t){
   const rows=[];
   rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
    if(t.source) rows.push(['المصدر',t.source==='ai'?'<b class="rec-merge ok">توليد الـAI</b>':'<b class="rec-merge part">قواعد الباكتيست</b>']);
+   if(t.smcAligned!==undefined) rows.push(['SMC alignment', t.smcAligned?'<b class="rec-merge ok">متطابق ✅</b>':'<b class="rec-merge part">غير متطابق ⚠️</b>']);
   if(t.hold) rows.push(['المدة المتوقعة','~'+esc(t.hold)+' <i class="tiny">(متوسط '+esc(t.gateTrades)+' صفقة باكتيست)</i>']);
   rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
@@ -1365,6 +1380,7 @@ async function proRecommend(){
       const final=aiToTrade(ai,draft,live) || draft;
       final.source = (final===draft) ? 'rules' : 'ai';
       final.ai=ai;
+      final.smcAligned=smcAligned(final.side,PRO_SMC);
       ai._reject = (final.source==='ai') ? null : (checkAiLevels(ai,draft)||undefined);
       proSaveRec(Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source}));
       if(logged){
@@ -1381,6 +1397,7 @@ async function proRecommend(){
       err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.');
     }else{
       draft.source='rules';
+      draft.smcAligned=smcAligned(draft.side,PRO_SMC);
       renderTrade(draft);
       err('الصفقة اتحسبت من القواعد، لكن الـAI مرجعش رأي — جرّب موديل تاني.');
     }

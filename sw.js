@@ -1,6 +1,6 @@
 importScripts('./session.js', './strategy.js');
 
-const CACHE = 'market-ai-web-v71';
+const CACHE = 'market-ai-web-v72';
 // Relative to the service worker scope so it works on GitHub project Pages (/repo/).
 const ASSETS = ['./index.html', './pro.html', './style.css', './pro.css', './session.js', './strategy.js', './history.js', './app.js',
   './pro.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
