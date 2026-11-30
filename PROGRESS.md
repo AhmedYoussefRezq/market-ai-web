@@ -559,3 +559,11 @@
 - journalRender يعرض «SMC-aligned: W/T (P%)».
 - jstats grid 2x2.
 - cache v72، pro.js?v=68، pro.css?v=35.
+
+## Step 59 — SMC backtest + honesty ✅
+- scripts/smc_backtest.js: SMC-aligned setups (OB+FVG in discount/premium) tested on M15 and H4.
+- Result: M15 PF 0.90 (22.5% win), H4 PF 0.77 (17.9% win). **SMC standalone is worse than baseline.**
+- Conclusion: SMC is context, not a standalone edge. Do not convert site to SMC-only.
+- UI: health check row «SMC (standalone): PF 0.77 — unvalidated», simple hero shows «SMC (context, not validated)».
+- SMC weight NOT auto-increased (remains 0 in confidence). SMC-aligned stats still tracked in journal for future validation.
+- cache v73، pro.js?v=69.

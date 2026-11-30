@@ -1140,7 +1140,7 @@ function renderTradeSimple(t){
       '<div><span>وقف</span><b class="neg">'+esc(fmt(t.stop))+'</b></div>'+
       '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
     '</div>'+
-    (PRO_SMC?'<p class="simple-reason">SMC: '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+(PRO_SMC.liquidity&&PRO_SMC.liquidity.sweeps&&PRO_SMC.liquidity.sweeps.length?' · sweep ✅':'')+'</p>':'')+
+    (PRO_SMC?'<p class="simple-reason">SMC (context, not validated): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
     '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
       (t.far
         ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
@@ -1756,6 +1756,7 @@ async function runHealth(){
   healthRow(rows,'التخزين',Math.round(bytes/1024)+'KB · '+providers().length+' مزود · '+journalLoad().length+' توصية','ok');
   const sw=(typeof navigator!=='undefined'&&navigator.serviceWorker)?navigator.serviceWorker.controller:null;
   healthRow(rows,'PWA',sw?'مثبّت ونشط':'مش مثبّت — أعد فتح الرابط',sw?'ok':'warn');
+  healthRow(rows,'SMC (standalone)','PF 0.77 (M15) / 0.77 (H4) · unvalidated (backtest)','warn');
   try{
     const r=await fetch(location.href,{method:'HEAD',cache:'no-store'});
     const d=r.headers.get('date'), diff=d?Math.abs(Date.now()-new Date(d).getTime()):null;
