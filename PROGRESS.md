@@ -530,6 +530,13 @@
 - بحث scalping: M15 PF 1.06, M30 PF 0.81 — فشل. (scripts/scalp_research*.js)
 - cache v69، pro.js?v=66.
 
+## Step 57 — SMC/ICT + أخبار + AI ✅
+- أضيف `smc.js`: detection of swings, market structure (BOS/CHoCH), order blocks, FVG, liquidity (equal H/L + sweeps), premium/discount, kill zone.
+- `buildProContext` يضيف `ctx.smc` from the same closed bars.
+- PRO_SYSTEM + trade prompt محدّثان لاستخدام SMC/ICT + أخبار.
+- simple hero يعرض `SMC: trend · zone · KZ`.
+- cache v70، pro.js?v=67، smc.js?v=2.
+
 ## Step 52 — «ناجح»: توصية بنقرة واحدة + إعداد تلقائي + إرشاد ✅
 المشكلة: المستخدم لا يعرف كيف يأخذ توصية. الهدف: فتح الموقع → توصية واضحة فوراً، بدون تعقيد.
 

@@ -4,9 +4,9 @@
 const PRO_CHAT_KEY = 'market-ai-pro-chat-v2';
 const PRO_PREF_KEY = 'market-ai-pro-prefs-v1';
 const PRO_REC_KEY = 'market-ai-pro-rec-v1';
-const PRO_SYSTEM = `أنت «Market AI Pro»، مساعد تحليل سوق يشرح لمستخدم عادي (ليس خبيراً). قواعدك:
-1) استخدم فقط البيانات المرفقة (JSON). لا تخترع أسعاراً أو أخباراً أو أرقاماً.
-2) أجب بالعربية، ببساطة ووضوح: 3-5 نقاط كحد أقصى، كل نقطة جملة واحدة قصيرة. تجنّب المصطلحات (RSI/EMA/ATR/PF) إلا إذا شرحتها بكلمة واحدة.
+const PRO_SYSTEM = `أنت «Market AI Pro»، مساعد تحليل سوق (SMC/ICT + أخبار) يشرح لمستخدم عادي. قواعدك:
+1) استخدم فقط البيانات المرفقة (JSON) — بما فيها ctx.smc (هيكل السوق: BOS/CHoCH، order blocks، FVG، liquidity، premium/discount، kill zone) والأخبار. لا تخترع أسعاراً أو أخباراً أو أرقاماً.
+2) أجب بالعربية، ببساطة ووضوح: 3-5 نقاط كحد أقصى، كل نقطة جملة واحدة قصيرة. تجنّب المصطلحات (RSI/EMA/ATR/PF) إلا إذا شرحتها بكلمة واحدة. SMC: اشرح «هيكل» (trend)، «منطقة مؤسسات» (OB)، «فجوة» (FVG)، «سيولة» (liquidity).
 3) ابدأ بـ «ماذا أفعل؟» (شراء/بيع/انتظار) ثم «أين؟» (دخول/وقف/هدف) ثم «لماذا؟» (سبب واحد أو اثنان، مع خبر إن وجد).
 4) ادمج الأخبار: إذا وجد web_search، اذكر خبراً واحداً مؤثراً (عنوان + تاريخ) وتأثيره على الصفقة. إذا لم يوجد، قل «لا توجد أخبار لحظية».
 5) لا وعود ربح. ذكّر بالمخاطرة بجملة واحدة في النهاية.
@@ -24,6 +24,7 @@ const PRO_PROMPTS = [
 ];
 
 var PRO_CTX = null;
+var PRO_SMC = null;
 var LAST_DRAFT = null;
 var PRO_CTX_AT = 0;
 var PRO_BUSY = false;
@@ -279,7 +280,12 @@ async function buildProContext(withBasics=true){
   }else{
     ctx.market={price:livePrice,error:'مفيش بيانات سوق متاحة دلوقتي — الموديل هيجاوب بدون أرقام سوق.'};
   }
-
+  // SMC / ICT structure on the same closed bars the rules engine reads.
+  try{
+    const smcCs = (PRO_CANDLES_RAW && PRO_CANDLES_RAW.length>=30) ? PRO_CANDLES_RAW
+                : (PRO_CANDLES && PRO_CANDLES.length>=30) ? PRO_CANDLES : null;
+    if(smcCs && typeof SMC!=='undefined'){ ctx.smc = SMC.analyze(smcCs); PRO_SMC = ctx.smc; }
+  }catch(e){}
   if(!ctx.archived_news){
     const savedNews=snap?snap.news:null;
     if(savedNews && savedNews.length){ archived=savedNews; archivedAt=(snap&&snap.generated_at)||null; }
@@ -1120,6 +1126,7 @@ function renderTradeSimple(t){
       '<div><span>وقف</span><b class="neg">'+esc(fmt(t.stop))+'</b></div>'+
       '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
     '</div>'+
+    (PRO_SMC?'<p class="simple-reason">SMC: '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+(PRO_SMC.liquidity&&PRO_SMC.liquidity.sweeps&&PRO_SMC.liquidity.sweeps.length?' · sweep ✅':'')+'</p>':'')+
     '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
       (t.far
         ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
@@ -1343,7 +1350,7 @@ async function proRecommend(){
          side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
-    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const q='السياق فيه trade_draft و ctx.smc (SMC/ICT: trend, BOS/CHoCH, order blocks, FVG, liquidity, premium/discount, kill zone). استخدم ctx.smc لتحديد bias/entry/stop/target. الأخبار (web_search) تؤثر على bias.  محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
     let ai=null, model=null;
