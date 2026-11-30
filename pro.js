@@ -911,9 +911,14 @@ function tradeDraft(candles, tf, bf, live){
   const rawLots=dist>0?money/(dist*100):0;
   const lots=Math.max(0.01,Math.floor(rawLots*100)/100);
   const riskAt=r2(dist*lots*100);
+  const wantPct=r2(riskPct), actualPct=r2(bal>0?riskAt/bal*100:0);
+  // The broker's smallest lot can risk more than the % typed in the plan, so the card has
+  // to state the real % and the balance that would keep the typed one.
+  const needBal=(riskPct>0)?r2(riskAt/(riskPct/100)):0;
+  const overRisk=bal>0 && riskPct>0 && actualPct>wantPct+0.02;
   return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(STRAT.tp/STRAT.sl).toFixed(2),
-    bal,riskPct:r2(bal>0?riskAt/bal*100:0),gap:(base.live!=null)?r2(entry-base.live):null,
-    tiny:rawLots<0.01});
+    bal,riskPct:actualPct,wantPct,needBal,overRisk,
+    gap:(base.live!=null)?r2(entry-base.live):null,tiny:rawLots<0.01});
 }
 function verdictAr(v){
   const s=String(v||'').trim().toLowerCase();
@@ -949,7 +954,7 @@ function renderTrade(t){
   rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+STRAT.sl+'×ATR)</i>']);
   rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+STRAT.tp+'×ATR)</i>']);
   rows.push(['R:R',esc('1:'+fmt(t.rr))]);
-  rows.push(['حجم المركز',esc(t.lots.toFixed(2))+' لوت → مخاطرة <b>'+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
+  rows.push(['حجم المركز',esc(t.lots.toFixed(2))+' لوت → مخاطرة '+(t.overRisk?'<b class="rec-merge bad">':'<b>')+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
   const ai=t.ai;
   if(ai&&(ai.verdict||ai.bias)){
     const v=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
@@ -965,8 +970,10 @@ function renderTrade(t){
   if(t.fallbackFrom) note='فريم '+esc(t.fallbackFrom)+' مش مجتاز البوابة، فحسبتلك الصفقة على '+esc(t.tf)+'. '+note;
   if(ai&&ai.conditions) note+=' · 🤖 '+esc(fmt(ai.conditions));
   if(ai&&ai.risk) note+=' · ' + esc(fmt(ai.risk));
-  if(t.tiny) note+=' ⚠️ أقل حجم 0.01 لوت بيخاطر '+esc(fmt(t.riskAt))+'$ = '+esc(fmt(t.riskPct))+'% من الحساب.';
-  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
+  const warn=t.overRisk
+    ?'<p class="rec-warn">⚠️ أقل حجم مسموح ('+esc(t.lots.toFixed(2))+' لوت) بيخاطر <b>'+esc(fmt(t.riskAt))+'$ = '+esc(fmt(t.riskPct))+'%</b> من حسابك، مش <b>'+esc(fmt(t.wantPct))+'%</b> اللي كاتبها. عشان المخاطرة تفضل على '+esc(fmt(t.wantPct))+'% محتاج رأس مال <b>'+esc(fmt(t.needBal))+'$</b> على الأقل — أو حساب cent بلوت أصغر.</p>'
+    :'';
+  out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+warn+
     '<p class="rec-note">'+note+'</p>';
 }
 async function proRecommend(){
@@ -1174,86 +1181,9 @@ async function proSend(preset){
   }
 }
 
-/* ---------- automatic analysis + phone alerts ---------- */
+/* ---------- automatic analysis (card only, no alerts) ---------- */
 var AUTO_TIMER=null;
 function proSignalKey(sym,tf){ return 'market-ai-signal-'+sym+'-'+tf; }
-function showProNotification(title,body,tag){
-  const toast=proEl('autoToast');
-  if(toast){ toast.textContent=body; toast.style.display='block';
-    setTimeout(()=>{ toast.style.display='none'; },16000); }
-  if('Notification' in window && Notification.permission==='granted'){
-    const opts={body,icon:'icon-192.png',tag:tag||'market-ai',data:{url:'./pro.html'}};
-    if('serviceWorker' in navigator){
-      navigator.serviceWorker.ready
-        .then(reg=>reg.showNotification(title,opts))
-        .catch(()=>{ try{ new Notification(title,opts); }catch(e){} });
-    }else{
-      try{ new Notification(title,opts); }catch(e){}
-    }
-    return true;
-  }
-  return false;
-}
-/* ---------- entry-opportunity alerts ---------- */
-var OPP_KEY='market-ai-opp-v1', OPP_COOLDOWN=90*60*1000;
-function oppAlertsOn(){ const p=proPrefs().alert; return !(p && p.on===false); }
-function isEntrySignal(rec){
-  const b=String((rec&&rec.bias)||'').toUpperCase();
-  return (b==='BUY'||b==='SELL') && Number(rec.entry)>0 && Number(rec.stop)>0;
-}
-function oppFingerprint(sym,tf,rec){
-  return [sym,tf,String(rec.bias).toUpperCase(),
-    Math.round(Number(rec.entry)*10)/10, Math.round(Number(rec.stop)*10)/10].join('|');
-}
-function maybeNotifyOpportunity(sym,tf,rec,opts){
-  opts=opts||{};
-  if(!opts.test){
-    if(!oppAlertsOn()) return 'off';
-    if(!isEntrySignal(rec)) return 'no-signal';
-    if(typeof sessionStateAt==='function' && !sessionStateAt(Date.now())) return 'closed';
-    let last=null; try{ last=JSON.parse(localStorage.getItem(OPP_KEY)||'null'); }catch(e){}
-    if(last && last.k===oppFingerprint(sym,tf,rec) && Date.now()-(last.at||0)<OPP_COOLDOWN) return 'dupe';
-  }
-  const tg=Array.isArray(rec.targets)?rec.targets.map(fmt).join(' / '):fmt(rec.targets);
-  const head=String(rec.bias).toUpperCase()+' '+sym+' / '+tf;
-  const body=head+' · دخول '+fmt(rec.entry)+' · وقف '+fmt(rec.stop)+
-    (tg&&tg!=='-'?(' · هدف '+tg):'')+(isFinite(Number(rec.rr))?(' · R:R '+fmt(rec.rr)):'');
-  const system=showProNotification('فرصة دخول — '+head, body, 'market-ai-opp');
-  if(!opts.test){ try{ localStorage.setItem(OPP_KEY, JSON.stringify({k:oppFingerprint(sym,tf,rec),at:Date.now()})); }catch(e){} }
-  return system?'system':'toast';
-}
-function notifStateText(){
-  if(!('Notification' in window)) return 'المتصفح ما بيدعمش — على آيفون ضيف التطبيق للشاشة الرئيسية (iOS 16.4+).';
-  if(Notification.permission==='granted') return 'الإشعارات مسموحة ✅';
-  if(Notification.permission==='denied') return 'ممنوعة من المتصفح — اسمح بيها من إعدادات الموقع.';
-  return 'محتاج سماح للإشعارات.';
-}
-function renderNotifState(){
-  const st=proEl('notifState'); if(st) st.textContent=notifStateText();
-  const box=proEl('oppAlert'); if(box) box.checked=oppAlertsOn();
-}
-async function askNotifyPermission(){
-  if(!('Notification' in window)){ err('المتصفح ما بيدعمش الإشعارات. على آيفون: ضيف التطبيق للشاشة الرئيسية الأول (iOS 16.4+).'); return; }
-  try{ await Promise.race([Notification.requestPermission(), new Promise(r=>setTimeout(r,4000))]); }catch(e){}
-  renderNotifState();
-  err(Notification.permission==='granted'?'تم السماح — هتوصلك إشعارات الفرص.':'الإشعارات لسه ممنوعة — اسمح بيها من إعدادات الموقع في المتصفح.');
-}
-function toggleOppAlert(){
-  const on=!!proEl('oppAlert')?.checked;
-  const p=proPrefs(); p.alert={on}; proSavePrefs(p);
-  if(on){
-    // The alert needs the periodic AI scan — switch it on together.
-    const auto=proEl('proAuto');
-    if(auto && !auto.checked){ auto.checked=true; toggleAuto(); }
-    if('Notification' in window && Notification.permission==='default') askNotifyPermission();
-  }
-  err(on?'منبه الفرص شغال — التحليل التلقائي اتشغّل معاه، والتنبيه بييجي عند فرصة دخول مقبولة.':'منبه الفرص اتوقف.');
-  renderNotifState();
-}
-function testNotify(){
-  const r=maybeNotifyOpportunity('XAUUSD','D1',{bias:'BUY',entry:3650,stop:3620,targets:[3700,3750],rr:2.3},{test:true});
-  err(r==='system'?'اتبعت إشعار تجريبي — شوفه على الهاتف.':'الإشعارات مش مسموحة، فطلع تنبيه جوه الصفحة بس. اضغط «سماح بالإشعارات».');
-}
 /* ---------- market session alarm (gold: opens Sun 22:00 UTC, closes Fri 21:00 UTC,
    daily break 21:00–22:00 UTC) ---------- */
 var SESSION_ALARM=true, SESSION_TIMER=null, SESSION_LAST=null;
@@ -1277,8 +1207,11 @@ function sessionDur(ms){
   const m=Math.max(0,Math.round(ms/60000)), h=Math.floor(m/60);
   return (h?h+'س ':'')+(m%60)+'د';
 }
-function sessionWhen(ms){
-  return new Date(ms).toLocaleString('ar-EG',{weekday:'short',hour:'2-digit',minute:'2-digit'});
+function sessionWhen(ms,latin){
+  // latin: Arabic weekday with Latin 24h digits, so the block keeps one digit style.
+  return latin
+    ? new Date(ms).toLocaleDateString('ar-EG',{weekday:'short'})+' '+mktClock(ms)
+    : new Date(ms).toLocaleString('ar-EG',{weekday:'short',hour:'2-digit',minute:'2-digit'});
 }
 function sessionText(now){
   const open=sessionStateAt(now), next=sessionNextChange(now);
@@ -1312,8 +1245,61 @@ function proSessionNotify(open,next){
     }
   }
 }
+/* ---------- market hours: when each cash session opens, in the reader's own clock ----------
+   UTC windows of the four sessions gold trades through. `days` are the UTC weekdays the
+   session opens on (0 = Sunday) and `dur` is its length in minutes; Sydney crosses midnight. */
+var MARKET_SESSIONS=[
+  {name:'سيدني',start:21*60,dur:9*60,days:[0,1,2,3,4]},
+  {name:'طوكيو',start:0,dur:9*60,days:[1,2,3,4,5]},
+  {name:'لندن',start:7*60,dur:9*60,days:[1,2,3,4,5]},
+  {name:'نيويورك',start:12*60,dur:9*60,days:[1,2,3,4,5]}
+];
+// Latin digits + 24h so the opening times read the same as the UTC table under them.
+function mktClock(ms){ return new Date(ms).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false}); }
+function mktDur(ms){
+  const m=Math.max(0,Math.round(ms/60000)), h=Math.floor(m/60);
+  return (h?h+'س ':'')+(m%60)+'د';
+}
+function sessionSlots(s,now){
+  const d=new Date(now), t0=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()), out=[];
+  for(let i=-1;i<8;i++){
+    const st=t0+i*86400000+s.start*60000;
+    if(s.days.indexOf(new Date(st).getUTCDay())<0) continue;
+    out.push({start:st,end:st+s.dur*60000});
+  }
+  return out;
+}
+function marketHours(now){
+  now=now||Date.now();
+  const d=new Date(now), t0=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate());
+  return MARKET_SESSIONS.map(function(s){
+    const slots=sessionSlots(s,now);
+    const cur=slots.filter(function(x){ return now>=x.start&&now<x.end; })[0]||null;
+    const next=slots.filter(function(x){ return x.start>now; }).sort(function(a,b){ return a.start-b.start; })[0]||null;
+    return {name:s.name, open:!!cur, at:next?next.start:null,
+      hours:mktClock(t0+s.start*60000)+'–'+mktClock(t0+s.start*60000+s.dur*60000),
+      left:cur?mktDur(cur.end-now):null};
+  });
+}
+function renderMarketHours(){
+  const box=proEl('ctxSessions'); if(!box) return;
+  const now=Date.now(), rows=marketHours(now), s=sessionText(now);
+  box.innerHTML='<div class="sess-head"><span>مواعيد فتح الأسواق</span><i>بتوقيتك · '+esc(mktClock(now))+'</i></div>'+
+    '<div class="sess-gold '+(s.open?'on':'off')+'">الذهب '+(s.open?'مفتوح · يقفل '+esc(sessionWhen(s.next,1))
+      :'مقفول · يفتح '+esc(sessionWhen(s.next,1)))+'</div>'+
+    '<div class="sess-grid">'+rows.map(function(r){
+      return '<div class="sess-row '+(r.open?'on':'off')+'"><span class="s-name">'+esc(r.name)+'</span>'+
+        '<span class="s-hours">'+esc(r.hours)+'</span>'+
+        '<span class="s-state">'+(r.open?('مفتوح · يقفل بعد '+esc(r.left))
+          :('يفتح '+esc(r.at?mktClock(r.at):'—')))+'</span></div>';
+    }).join('')+'</div>'+
+    '<p class="sess-note">الجلسات بتوقيتك المحلي · بالـUTC: سيدني 21:00–06:00 · طوكيو 00:00–09:00 · '+
+      'لندن 07:00–16:00 · نيويورك 12:00–21:00. البروكر بيفصل ساعة يوميًا 21:00–22:00 UTC '+
+      '(الجلسات مفتوحة بس الذهب بيقف)، والأسبوع بيفتح مع سيدني ويقفل مع نيويورك الجمعة.</p>';
+}
 function tickSession(){
   const now=Date.now(), s=renderSession()||sessionText(now);
+  renderMarketHours();
   const cur=s.open?'open':'closed';
   if(SESSION_LAST && SESSION_LAST!==cur && SESSION_ALARM) proSessionNotify(s.open,s.next);
   SESSION_LAST=cur;
@@ -1350,11 +1336,7 @@ async function proAutoAnalyze(){
     const o=parseJSON(r.text);
     if(!o || !o.bias) return null;
     const rec={...o,_model:p.name};
-    const last=proLoadRec();
-    const changed=!last || last.bias!==rec.bias || String(last.entry)!==String(rec.entry) || String(last.stop)!==String(rec.stop);
     proSaveRec(rec); renderRec(rec);
-    // Only a fresh BUY/SELL from a passing gate counts as an entry opportunity.
-    if(changed && isEntrySignal(rec) && gate.pass) maybeNotifyOpportunity(sym,tf,rec);
     return rec;
   }catch(e){ return null; }
 }
@@ -1453,7 +1435,6 @@ function proInit(){
     });
   });
   renderPlan();
-  renderNotifState();
   const alarmPref=proPrefs().alarm;
   SESSION_ALARM=!(alarmPref && alarmPref.on===false);
   tickSession();

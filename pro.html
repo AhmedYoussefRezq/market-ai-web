@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=11">
-    <link rel="stylesheet" href="pro.css?v=28">
+    <link rel="stylesheet" href="pro.css?v=30">
 </head>
 <body class="pro">
 
@@ -78,6 +78,7 @@
     <section class="panel panel-market">
       <div class="panel-head"><span>السوق</span><span class="muted tiny" id="ctxStamp">—</span></div>
       <div id="liveTick" class="tick-line"></div>
+      <div id="ctxSessions" class="sess-hours"></div>
       <div id="ctxChart" class="ctx-chart"></div>
       <div id="ctxGate" class="gate"></div>
       <div id="ctxInd" class="chips"></div>
@@ -129,16 +130,6 @@
       <div class="key-card"><div class="key-title"><b>Mistral</b><a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">المفتاح <svg class="ico"><use href="#i-external"/></svg></a></div><input id="mistralKey" type="password" dir="ltr" autocomplete="off" placeholder="مفتاحك"><button class="secondary" onclick="proQuickProvider('mistral')">تفعيل 3 موديلات</button></div>
     </details>
 
-    <section class="alert-card">
-      <div class="key-title"><b>إشعار الفرص على الهاتف</b><span class="muted tiny" id="notifState">—</span></div>
-      <p class="muted tiny">إشعار لما تتوفر فرصة دخول مقبولة (BUY/SELL بعد بوابة الباكتيست) على فريمك الحالي — مش مجرد تغيّر رقم. لازم تسيب التطبيق مفتوح في الخلفية، ووقت غلق السوق مش هيبعت حاجة.</p>
-      <div class="row">
-        <label class="switch"><input type="checkbox" id="oppAlert" onchange="toggleOppAlert()"><span class="track"></span><span>منبه الفرص</span></label>
-        <button class="secondary small" onclick="askNotifyPermission()">سماح بالإشعارات</button>
-        <button class="secondary small" onclick="testNotify()">إشعار تجريبي</button>
-      </div>
-    </section>
-
     <p class="muted" id="quickMsg"></p>
     <div class="drawer-foot">
       <button class="secondary small" onclick="proKeyAction('status')">حالة الحفظ</button>
@@ -153,6 +144,6 @@
 <script src="strategy.js?v=3"></script>
 <script src="history.js?v=1"></script>
 <script src="app.js?v=27"></script>
-<script src="pro.js?v=55"></script>
+<script src="pro.js?v=58"></script>
 </body>
 </html>

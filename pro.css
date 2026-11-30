@@ -85,15 +85,6 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
   box-shadow:0 8px 22px rgba(108,140,255,.28)}
 .key-btn:hover{background:linear-gradient(135deg,var(--accent-dark),var(--accent-2))}
 
-/* opportunity alerts card */
-.alert-card{margin:14px 0;padding:13px;border:1px solid var(--line);border-radius:var(--radius);
-  background:linear-gradient(180deg,rgba(108,140,255,.05),transparent 60%),var(--panel2)}
-.alert-card .key-title{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-.alert-card .row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px;
-  padding:0;border-bottom:0;font-size:12px}
-.alert-card .switch{margin:0}
-.alert-card p{margin:6px 0 0}
-
 /* market session chip */
 .session-chip{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;font-size:11.5px;font-weight:700;
   color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:999px;cursor:pointer;
@@ -160,6 +151,25 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .tk-age{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted);margin-inline-start:auto}
 .tk-dot{width:7px;height:7px;border-radius:50%;background:var(--line2);display:inline-block}
 .tk-dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(43,217,168,.18)}
+
+/* market hours: the four cash sessions, shown in the reader's own clock */
+.sess-hours{margin-top:10px;padding:9px 11px;border:1px solid var(--line);border-radius:12px;
+  background:rgba(255,255,255,.025);font-variant-numeric:tabular-nums}
+.sess-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:11px;font-weight:700;color:var(--txt)}
+.sess-head i{font-style:normal;font-size:10px;font-weight:600;color:var(--muted)}
+.sess-gold{margin:6px 0 8px;padding:4px 8px;border-radius:8px;font-size:10.5px;font-weight:700;line-height:1.6}
+.sess-gold.on{color:var(--green);background:var(--green-soft);border:1px solid rgba(43,217,168,.3)}
+.sess-gold.off{color:var(--red);background:var(--red-soft);border:1px solid rgba(255,92,116,.3)}
+.sess-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.sess-row{display:flex;flex-direction:column;gap:1px;padding:5px 7px;border:1px solid var(--line);
+  border-radius:8px;background:#070a11;font-size:10px;color:var(--muted)}
+.sess-row .s-name{font-size:11px;font-weight:700;color:var(--txt)}
+.sess-row .s-hours{font-size:10px;color:var(--muted)}
+.sess-row .s-state{font-size:9.5px;font-weight:700}
+.sess-row.on{border-color:rgba(43,217,168,.32)}
+.sess-row.on .s-state{color:var(--green)}
+.sess-note{margin-top:7px;font-size:9.5px;line-height:1.7;color:var(--muted)}
 /* trade plan: two sizing fields, then the same row layout as the recommendation */
 .plan-inputs{display:flex;gap:8px;margin:0 0 9px}
 .plan-inputs label{flex:1 1 0;display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:var(--muted)}
@@ -168,6 +178,11 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .plan-inputs input:focus{outline:none;border-color:var(--accent)}
 .rec-note{font-size:10px;color:var(--muted);margin-top:9px;line-height:1.65;
   border-inline-start:2px solid var(--accent);padding-inline-start:9px}
+/* the broker's smallest lot can be bigger than the risk % typed in the plan */
+.rec-warn{margin-top:9px;padding:9px 11px;border-radius:10px;font-size:11px;line-height:1.7;
+  color:#ffe0e5;background:var(--red-soft);border:1px solid rgba(255,92,116,.38);
+  border-inline-start:3px solid var(--red)}
+.rec-warn b{color:var(--red);font-weight:800}
 .rec-block{border:1px solid rgba(255,92,116,.35);background:var(--red-soft);border-radius:10px;
   padding:9px;font-size:11px;line-height:1.6}
 .rec-block b{color:var(--red)}
@@ -344,13 +359,14 @@ details[open] summary{color:var(--txt);font-weight:600}
   .toolbar label{font-size:11px}
   .toolbar select{min-width:86px;font-size:12px}
   .workspace{display:flex;flex-direction:column;height:auto;padding:10px 12px;gap:10px}
-  /* the gate, the rules signal and the confluence go above the fold */
+  /* the trade card and its «توليد» button come first — that is what the phone is opened for */
+  .rail .panel-rec{order:-5}
   .rail .panel-market{order:-4}
   .rail .panel-plan{order:-3}
   .rail .panel-rules{order:-2}
   .rail .panel-conf{order:-1}
   .icon-btn,.link-icon,.session-chip{min-width:44px;min-height:44px}
-  .mini-btn,.suggest button,.foot button,.alert-card button,.drawer-foot button,
+  .mini-btn,.suggest button,.foot button,.drawer-foot button,
   .toolbar select,.key-card button,.send-btn,.key-btn{min-height:44px}
   .mini-btn{padding:11px 14px;font-size:11.5px}
   .foot button{padding:9px 11px;font-size:11px}
