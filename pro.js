@@ -918,7 +918,7 @@ function tradeDraft(candles, tf, bf, live){
   const overRisk=bal>0 && riskPct>0 && actualPct>wantPct+0.02;
   return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(STRAT.tp/STRAT.sl).toFixed(2),
     bal,riskPct:actualPct,wantPct,needBal,overRisk,
-    gap:(base.live!=null)?r2(entry-base.live):null,tiny:rawLots<0.01});
+    gap:(base.live!=null)?r2(entry-base.live):null});
 }
 function verdictAr(v){
   const s=String(v||'').trim().toLowerCase();
@@ -1256,34 +1256,29 @@ var MARKET_SESSIONS=[
 ];
 // Latin digits + 24h so the opening times read the same as the UTC table under them.
 function mktClock(ms){ return new Date(ms).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hour12:false}); }
-function mktDur(ms){
-  const m=Math.max(0,Math.round(ms/60000)), h=Math.floor(m/60);
-  return (h?h+'س ':'')+(m%60)+'د';
-}
-function sessionSlots(s,now){
-  const d=new Date(now), t0=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()), out=[];
-  for(let i=-1;i<8;i++){
-    const st=t0+i*86400000+s.start*60000;
-    if(s.days.indexOf(new Date(st).getUTCDay())<0) continue;
-    out.push({start:st,end:st+s.dur*60000});
-  }
-  return out;
-}
 function marketHours(now){
   now=now||Date.now();
   const d=new Date(now), t0=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate());
   return MARKET_SESSIONS.map(function(s){
-    const slots=sessionSlots(s,now);
-    const cur=slots.filter(function(x){ return now>=x.start&&now<x.end; })[0]||null;
-    const next=slots.filter(function(x){ return x.start>now; }).sort(function(a,b){ return a.start-b.start; })[0]||null;
-    return {name:s.name, open:!!cur, at:next?next.start:null,
-      hours:mktClock(t0+s.start*60000)+'–'+mktClock(t0+s.start*60000+s.dur*60000),
-      left:cur?mktDur(cur.end-now):null};
+    // One pass from yesterday to next week: it finds the window we are inside (Sydney's
+    // starts the day before) or the next one, with nothing to sort.
+    let open=false, left=null, at=null;
+    for(let i=-1;i<8;i++){
+      const st=t0+i*86400000+s.start*60000;
+      if(s.days.indexOf(new Date(st).getUTCDay())<0) continue;
+      const end=st+s.dur*60000;
+      if(now>=st && now<end){ open=true; left=sessionDur(end-now); break; }
+      if(st>now && (at===null||st<at)) at=st;
+    }
+    const from=t0+s.start*60000;
+    return {name:s.name, open, left, at,
+      hours:mktClock(from)+'–'+mktClock(from+s.dur*60000)};
   });
 }
-function renderMarketHours(){
+function renderMarketHours(s,now){
   const box=proEl('ctxSessions'); if(!box) return;
-  const now=Date.now(), rows=marketHours(now), s=sessionText(now);
+  now=now||Date.now(); s=s||sessionText(now);
+  const rows=marketHours(now);
   box.innerHTML='<div class="sess-head"><span>مواعيد فتح الأسواق</span><i>بتوقيتك · '+esc(mktClock(now))+'</i></div>'+
     '<div class="sess-gold '+(s.open?'on':'off')+'">الذهب '+(s.open?'مفتوح · يقفل '+esc(sessionWhen(s.next,1))
       :'مقفول · يفتح '+esc(sessionWhen(s.next,1)))+'</div>'+
@@ -1299,7 +1294,7 @@ function renderMarketHours(){
 }
 function tickSession(){
   const now=Date.now(), s=renderSession()||sessionText(now);
-  renderMarketHours();
+  renderMarketHours(s,now);
   const cur=s.open?'open':'closed';
   if(SESSION_LAST && SESSION_LAST!==cur && SESSION_ALARM) proSessionNotify(s.open,s.next);
   SESSION_LAST=cur;
