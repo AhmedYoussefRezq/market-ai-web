@@ -41,9 +41,13 @@ jobs:
       - name: Verify the strategy on the saved gold history
         run: node scripts/verify_strategy.js
 
+      # GROQ_API_KEY is optional: when it is set, the push carries the AI's verdict
+      # next to the levels. Without it the alert still goes out unchanged.
       - name: Check gold and push if an entry setup is live
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_SERVER: ${{ vars.NTFY_SERVER }}
           ALERT_TF: ${{ vars.ALERT_TF }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
         run: node push/check.js

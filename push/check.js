@@ -52,26 +52,68 @@ function evaluate(candles) {
   return { gate, signal, bars: bars.length, fingerprint: signal ? `${TF}|${signal.bias}|${signal.t}` : null };
 }
 
-function buildMessage(signal, gate) {
+/* The AI line that rides with the alert. It runs in the cloud (this workflow), so the
+   verdict reaches the phone even when no page and no computer is open. A missing key,
+   a timeout or a bad payload must never stop the alert itself. */
+const AI_MODEL = process.env.AI_MODEL || 'llama-3.3-70b-versatile';
+async function aiVerdict(signal, gate, candles) {
+  const key = (process.env.GROQ_API_KEY || '').trim();
+  if (!key) return null;
+  const long = signal.bias === 'BUY';
+  const last = candles.slice(-7).map(c => `${new Date(c.t * 1000).toISOString().slice(0, 10)} ${round(c.c)}`).join(' · ');
+  const facts = {
+    instrument: 'XAUUSD', timeframe: TF, setup: 'RSI cross 50 with EMA20/EMA50',
+    side: signal.bias, entry: round(signal.close), rsi: signal.rsi,
+    atr: round(signal.atr), stop_distance: round(STRAT.sl * signal.atr), target_distance: round(STRAT.tp * signal.atr),
+    backtest: { pf: gate.pf, trades: gate.trades, bars: gate.bars },
+    last_closes: last,
+  };
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), 20000) : null;
+  try {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: AI_MODEL, temperature: 0.2, max_tokens: 200,
+        messages: [
+          { role: 'system', content: 'أنت مساعد تحليل فني. جاوب بالعربي في سطرين كحد أقصى: رأيك في الصفقة (مع/ضد) وسبب واحد رقمي. ممنوع وعود ربح أو نصائح مالية عامة.' },
+          { role: 'user', content: JSON.stringify(facts) },
+        ],
+      }),
+      signal: ac ? ac.signal : undefined,
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const text = ((d.choices || [])[0] || {}).message?.content || '';
+    return text.trim().slice(0, 400) || null;
+  } catch (e) {
+    console.log('ai skipped: ' + (e && e.message));
+    return null;
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+function buildMessage(signal, gate, aiText) {
   const long = signal.bias === 'BUY';
   const sl = long ? signal.close - STRAT.sl * signal.atr : signal.close + STRAT.sl * signal.atr;
   const tp = long ? signal.close + STRAT.tp * signal.atr : signal.close - STRAT.tp * signal.atr;
   return {
     title: `Market AI Pro — فرصة ${signal.bias} على الذهب`,
     message: `${TF} · ${long ? 'شراء' : 'بيع'} · مرجع ${round(signal.close)} · وقف ${round(sl)} · هدف ${round(tp)}\n` +
-      `البوابة: PF ${gate.pf} · ${gate.trades} صفقة · ${gate.pass ? 'مقبولة ✅' : 'غير مقبولة ⛔'}\nRSI ${signal.rsi} · افتح التطبيق للتأكيد`,
+      `البوابة: PF ${gate.pf} · ${gate.trades} صفقة · ${gate.pass ? 'مقبولة ✅' : 'غير مقبولة ⛔'}\nRSI ${signal.rsi} · افتح التطبيق للتأكيد` +
+      (aiText ? `\n🤖 ${aiText}` : ''),
     tags: [long ? 'chart_with_upwards_trend' : 'chart_with_downwards_trend'],
     priority: 4,
     click: process.env.APP_URL || 'https://ahmedyoussefrezq.github.io/market-ai-web/pro.html',
   };
 }
 
-async function publish(topic, signal, gate) {
+async function publish(topic, signal, gate, aiText) {
   const server = (process.env.NTFY_SERVER || 'https://ntfy.sh').replace(/\/+$/, '');
   const r = await fetch(server + '/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(Object.assign({ topic }, buildMessage(signal, gate))),
+    body: JSON.stringify(Object.assign({ topic }, buildMessage(signal, gate, aiText))),
   });
   const txt = await r.text().catch(() => '');
   if (!r.ok) throw new Error(`ntfy HTTP ${r.status} ${txt.slice(0, 200)}`);
@@ -103,12 +145,16 @@ async function run() {
     writeState({ ...state, last: fingerprint, at: new Date(nowMs).toISOString(), dry: true });
     return;
   }
-  const status = await publish(process.env.NTFY_TOPIC.trim(), signal, gate);
+  // The model reads the same facts the alert carries; if it is unavailable the plain
+  // alert still goes out.
+  const ai = await aiVerdict(signal, gate, candles);
+  if (ai) console.log('ai verdict attached');
+  const status = await publish(process.env.NTFY_TOPIC.trim(), signal, gate, ai);
   writeState({ last: fingerprint, at: new Date(nowMs).toISOString() });
   console.log(`sent via ntfy (HTTP ${status})`);
 }
 
-module.exports = { mergeClosed, evaluate, buildMessage, publish, historyCandles, liveCandles, run, TF, STEP };
+module.exports = { mergeClosed, evaluate, buildMessage, publish, aiVerdict, historyCandles, liveCandles, run, TF, STEP };
 
 if (require.main === module) {
   run().catch(e => { console.error('alert failed:', e && e.message); process.exit(1); });
