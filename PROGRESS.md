@@ -567,3 +567,10 @@
 - UI: health check row «SMC (standalone): PF 0.77 — unvalidated», simple hero shows «SMC (context, not validated)».
 - SMC weight NOT auto-increased (remains 0 in confidence). SMC-aligned stats still tracked in journal for future validation.
 - cache v73، pro.js?v=69.
+
+## Step 60 - ما تبقى: SMC auto-validation + paper-trade scaffold
+- smcValidated() in pro.js: 30+ decided SMC-aligned, win rate >= 50%, PF >= 1.5.
+- health check row: SMC validation status.
+- confidence +10 if SMC-aligned and validated.
+- bot/paper_trade.py: paper-only trade logger + outcome tracker (gold-api.com). Never places real orders.
+- bot/README.md: prerequisites for real execution (MT5 reinstall + VPS + journal proof).

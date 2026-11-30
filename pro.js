@@ -933,6 +933,17 @@ function journalLoad(){
 function journalSave(items){
   try{ localStorage.setItem(JOURNAL_KEY,JSON.stringify({v:1,items:items.slice(0,JOURNAL_MAX)})); return true; }catch(e){ return false; }
 }
+function smcValidated(){
+  const done=journalLoad().filter(i=>i.r!==null&&i.status!=='expired'&&i.smcAligned);
+  if(done.length<30) return false;
+  const wins=done.filter(i=>i.r>0).length;
+  const wr=wins/done.length;
+  const netR=done.reduce((a,i)=>a+(i.r||0),0);
+  const gross=done.filter(i=>i.r>0).reduce((a,i)=>a+(i.r||0),0);
+  const loss=Math.abs(done.filter(i=>i.r<0).reduce((a,i)=>a+(i.r||0),0));
+  const pf=loss>0?gross/loss:Infinity;
+  return wr>=0.5 && pf>=1.5;
+}
 function smcAligned(side, smc){
   if(!smc) return false;
   const trendOk = (side==='BUY' && smc.trend==='up') || (side==='SELL' && smc.trend==='down');
@@ -1381,6 +1392,7 @@ async function proRecommend(){
       final.source = (final===draft) ? 'rules' : 'ai';
       final.ai=ai;
       final.smcAligned=smcAligned(final.side,PRO_SMC);
+      if(final.smcAligned && smcValidated() && isFinite(final.conf)) final.conf=Math.min(100,final.conf+10);
       ai._reject = (final.source==='ai') ? null : (checkAiLevels(ai,draft)||undefined);
       proSaveRec(Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source}));
       if(logged){
@@ -1398,6 +1410,7 @@ async function proRecommend(){
     }else{
       draft.source='rules';
       draft.smcAligned=smcAligned(draft.side,PRO_SMC);
+      if(draft.smcAligned && smcValidated() && isFinite(draft.conf)) draft.conf=Math.min(100,draft.conf+10);
       renderTrade(draft);
       err('الصفقة اتحسبت من القواعد، لكن الـAI مرجعش رأي — جرّب موديل تاني.');
     }
@@ -1756,7 +1769,8 @@ async function runHealth(){
   healthRow(rows,'التخزين',Math.round(bytes/1024)+'KB · '+providers().length+' مزود · '+journalLoad().length+' توصية','ok');
   const sw=(typeof navigator!=='undefined'&&navigator.serviceWorker)?navigator.serviceWorker.controller:null;
   healthRow(rows,'PWA',sw?'مثبّت ونشط':'مش مثبّت — أعد فتح الرابط',sw?'ok':'warn');
-  healthRow(rows,'SMC (standalone)','PF 0.77 (M15) / 0.77 (H4) · unvalidated (backtest)','warn');
+  const smcV=smcValidated();
+  healthRow(rows,'SMC validation', smcV?'validated ✅ (30+ aligned trades, PF≥1.5)':'collecting data ('+journalLoad().filter(i=>i.r!==null&&i.smcAligned).length+'/30)','warn');
   try{
     const r=await fetch(location.href,{method:'HEAD',cache:'no-store'});
     const d=r.headers.get('date'), diff=d?Math.abs(Date.now()-new Date(d).getTime()):null;
