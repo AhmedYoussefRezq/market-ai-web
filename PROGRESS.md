@@ -421,3 +421,6 @@
 - **آمن**: مفتاح `GROQ_API_KEY` (اختياري) من أسرار الريبو؛ لو مش موجود أو رجع 401/تايم آوت → التنبيه يمشي زي ما هو بدون سطر AI. والـAI مبيوقفش التنبيه أبدًا.
 - **اتحقق**: `buildMessage` بيضيف 🤖 فقط لما فيه نص · مفيش مفتاح → `null` · مفتاح غلط → `ai skipped: HTTP 401` · ومسار كامل: `setup D1|SELL|1794268800 · ai skipped · alert failed` (فشل الإرسال سببه سيرفر ntfy وهمي في الاختبار).
 - الـworkflow بياخد `GROQ_API_KEY` و`AI_MODEL` (اختياري) من secrets/vars.
+- **اكتشاف مهم أثناء التحقق**: الـworkflow كان **فاشل فعليًا** — Binance بترد **HTTP 451** على سيرفرات GitHub (US). اتضاف سلسلة مصادر للشموع: `api.binance.com` → `data-api.binance.vision` → `okx.com` (PAXG-USDT)، مع لوج بيقول أي مصدر رد وفشل واضح لو كلهم وقعوا.
+- **اتحقق**: محلي بـstub يرفض binance → `binance-vision (1000 bars)` · رفض binance+vision → `okx (300 bars)` · رفض الكل → رسالة فيها سبب كل مصدر. وعلى GitHub: تشغيل `46326550314` = **success** و`candles: binance-vision (1000 bars)` → `D1 1631/2285 · PF 2.18 / 79 -> pass` → `no fresh setup — no alert`.
+- يعني قناة التنبيه رجعت شغالة بعد ما كانت واقفة، والـAI جاهز يولّع لحظة ما يتضاف `GROQ_API_KEY`.
