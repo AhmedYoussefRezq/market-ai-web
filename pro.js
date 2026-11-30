@@ -1045,6 +1045,7 @@ function tradeDraft(candles, tf, bf, live, gate){
   const base={tf,prof,label:P.label||'',plan,ready,long,side:long?'BUY':'SELL',atr:atrB,rsi:plan.rsi,kind,entry,
     live:isFinite(live)?+live.toFixed(2):null,basis_pct:bf===1?null:+((bf-1)*100).toFixed(2),
     nextLevel:cross?r2(((long?cross.down:cross.up)||plan.close)*bf):null,
+    far: (entry!=null && isFinite(live) && atrB>0) ? (Math.abs(entry-live)>2*atrB) : false,
     gatePass:gate?!!gate.pass:null,hold:(gate&&gate.hold)||null,gateTrades:(gate&&gate.trades)||0};
   // A frame that fails its own backtest never carries an executable level.
   if(gate && !gate.pass) return Object.assign({},base,{entry:null,kind:'none',stop:null,tp:null,lots:0});
@@ -1120,7 +1121,9 @@ function renderTradeSimple(t){
       '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
     '</div>'+
     '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
-      '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>'+
+      (t.far
+        ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
+        : '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>')+
       '<li>ضع وقف خسارة at <b>'+esc(fmt(t.stop))+'</b>.</li>'+
       '<li>هدف <b>'+esc(fmt(t.tp))+'</b>.</li>'+
       (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
@@ -1188,7 +1191,7 @@ function renderTrade(t){
   if(t.entry!=null){
     const sideAr=t.side==='BUY'?'شراء':'بيع';
     actionBox='<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
-      '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>'+
+       '<li>'+(t.far?'<b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).':'انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').')+'</li>'+
       '<li>ضع وقف خسارة at <b>'+esc(fmt(t.stop))+'</b>.</li>'+
       '<li>هدف <b>'+esc(fmt(t.tp))+'</b> (R:R '+esc('1:'+fmt(t.rr))+').</li>'+
       (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
@@ -1340,7 +1343,7 @@ async function proRecommend(){
          side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
-    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
     let ai=null, model=null;

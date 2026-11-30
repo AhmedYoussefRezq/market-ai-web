@@ -521,6 +521,15 @@
 - «نسخ التوصية» button.
 - cache v68، pro.js?v=65، pro.css?v=34.
 
+## Step 56 — توصيات قابلة للتنفيذ (ليس «مستحيل») ✅
+المشكلة: «الموقع بيديني توصيات شبه مستحيله» — pending entry at RSI-50 cross can be 150+ points away.
+
+- أضيف `far` flag  tradeDraft: true إذا |entry-live| > 2×ATR.
+- بطاقة «ماذا أفعل؟»: إذا far → «لا تدخل الآن. انتظر السعر يلمس X (Y$ بعيد).»
+- prompt AI: «entry must be within 1 ATR of live_price; if no valid near entry, return WAIT.»
+- بحث scalping: M15 PF 1.06, M30 PF 0.81 — فشل. (scripts/scalp_research*.js)
+- cache v69، pro.js?v=66.
+
 ## Step 52 — «ناجح»: توصية بنقرة واحدة + إعداد تلقائي + إرشاد ✅
 المشكلة: المستخدم لا يعرف كيف يأخذ توصية. الهدف: فتح الموقع → توصية واضحة فوراً، بدون تعقيد.
 
