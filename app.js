@@ -28,6 +28,7 @@ const INTERVALS = {
 const TEMPLATES = [
   {name:'groq', base_url:'https://api.groq.com/openai/v1', model:'openai/gpt-oss-120b', api_key:'', enabled:true},
   {name:'gemini', base_url:'https://generativelanguage.googleapis.com/v1beta/openai', model:'gemini-3.5-flash-lite', api_key:'', enabled:true},
+  {name:'xai', base_url:'https://api.x.ai/v1', model:'grok-4.7', api_key:'', enabled:true},
   {name:'mistral', base_url:'https://api.mistral.ai/v1', model:'mistral-small-latest', api_key:'', enabled:true},
   {name:'cerebras', base_url:'https://api.cerebras.ai/v1', model:'gpt-oss-120b', api_key:'', enabled:true},
   {name:'huggingface', base_url:'https://router.huggingface.co/v1', model:'openai/gpt-oss-120b', api_key:'', enabled:true},
@@ -44,6 +45,10 @@ const FREE_MODEL_SETS = {
   ]},
   gemini:{label:'Google Gemini', base:'https://generativelanguage.googleapis.com/v1beta/openai', models:[
     'gemini-3.5-flash-lite','gemini-3.1-flash-lite','gemini-3.8-flash','gemini-4-hydrogen'
+  ]},
+  // xAI has no free tier: every completed request is billed on the user's own key.
+  xai:{label:'Grok (xAI) — مدفوع', base:'https://api.x.ai/v1', paid:true, models:[
+    'grok-4.7','grok-4.3','grok-4.20-0309-non-reasoning'
   ]},
   huggingface:{label:'Hugging Face', base:'https://router.huggingface.co/v1', models:[
     'openai/gpt-oss-120b','Qwen/Qwen3.8-27B','deepseek-ai/DeepSeek-V4.1-Flash-1017',
@@ -168,7 +173,7 @@ function addFreeModels(source){
     added++;
   });
   saveProviders(list); renderProviders();
-  err(added ? `اتضافت ${added} نماذج مجانية من ${set.label} — كلهم هيحللوا بالتوازي.` : `كل نماذج ${set.label} موجودة بالفعل.`);
+  err(added ? `اتضافت ${added} نماذج من ${set.label}${set.paid?' (كل طلب بيتحسب على مفتاحك)':' — كلهم هيحللوا بالتوازي'}.` : `كل نماذج ${set.label} موجودة بالفعل.`);
 }
 // Save a key and expand all free models for that provider.
 function showSaveStatus(){

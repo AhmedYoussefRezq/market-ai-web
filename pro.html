@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=11">
-    <link rel="stylesheet" href="pro.css?v=30">
+    <link rel="stylesheet" href="pro.css?v=31">
 </head>
 <body class="pro">
 
@@ -62,6 +62,15 @@
       <div class="panel-head"><span>التوصية الحالية</span><button class="mini-btn" id="recBtn" onclick="proRecommend()">توليد</button></div>
       <div id="recOut" class="rec-out"><p class="muted">اضغط «توليد» لتحليل السوق وإعطاء دخول ووقف وهدف.</p></div>
     </section>
+    <section class="panel panel-journal">
+      <div class="panel-head"><span>سجل التوصيات</span><button class="mini-btn" id="journalBtn" onclick="journalRefresh()">تحديث</button></div>
+      <div id="journalStats" class="jstats"></div>
+      <div id="journalOut" class="jlist"><p class="muted tiny">كل صفقة تولّدها بتتسجل هنا وتتقيّم لوحدها على الشموع المقفولة — هدف، وقف، أو انتهاء صلاحية.</p></div>
+      <div class="jfoot">
+        <button class="mini-btn" onclick="journalExport()">تصدير CSV</button>
+        <button class="mini-btn" onclick="journalClear()">مسح السجل</button>
+      </div>
+    </section>
     <section class="panel panel-plan">
       <div class="panel-head"><span>خطة الصفقة</span><span class="muted tiny" id="planStamp">—</span></div>
       <div class="plan-inputs">
@@ -89,6 +98,11 @@
       <div id="ctxNews" class="news-list"></div>
     </section>
     <p class="foot-note">تحليل وتوصيات فقط — بدون تنفيذ أوامر. الـ AI ممكن يغلط، راجع الأرقام بنفسك.</p>
+    <details class="panel panel-health">
+      <summary class="panel-head"><span>فحص النظام</span><span class="muted tiny" id="healthStamp">—</span></summary>
+      <div class="health-act"><button class="mini-btn" onclick="runHealth()">افحص الآن</button></div>
+      <div id="healthOut" class="hlist"><p class="muted tiny">بيتأكد من السعر والشموع والبوابة والمزوّدين والتخزين — قبل ما تعتمد على أي رقم.</p></div>
+    </details>
   </aside>
 
   <main class="chat-wrap">
@@ -125,9 +139,21 @@
       <button onclick="proQuickProvider('groq')">حفظ وتفعيل 4 موديلات مجانية</button>
     </div>
 
+    <div class="key-card">
+      <div class="key-title"><b>Google Gemini</b><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">المفتاح <svg class="ico"><use href="#i-external"/></svg></a></div>
+      <input id="geminiKey" type="password" dir="ltr" autocomplete="off" placeholder="AIza...">
+      <button class="secondary" onclick="proQuickProvider('gemini')">حفظ وتفعيل 4 موديلات</button>
+    </div>
+
+    <div class="key-card">
+      <div class="key-title"><b>Grok · xAI</b><span class="pill tiny-pill">مدفوع</span><a href="https://console.x.ai" target="_blank" rel="noopener">المفتاح <svg class="ico"><use href="#i-external"/></svg></a></div>
+      <input id="xaiKey" type="password" dir="ltr" autocomplete="off" placeholder="xai-...">
+      <button class="secondary" onclick="proQuickProvider('xai')">حفظ وتفعيل 3 موديلات</button>
+      <p class="muted tiny">كل طلب بيتحسب على مفتاحك — استخدمه للتحليل المهم بس.</p>
+    </div>
+
     <details>
       <summary>مزودين أخرى</summary>
-      <div class="key-card"><div class="key-title"><b>Gemini</b><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">المفتاح <svg class="ico"><use href="#i-external"/></svg></a></div><input id="geminiKey" type="password" dir="ltr" autocomplete="off" placeholder="AIza..."><button class="secondary" onclick="proQuickProvider('gemini')">تفعيل 4 موديلات</button></div>
       <div class="key-card"><div class="key-title"><b>Hugging Face</b><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">التوكن <svg class="ico"><use href="#i-external"/></svg></a></div><input id="hfKey" type="password" dir="ltr" autocomplete="off" placeholder="hf_..."><button class="secondary" onclick="proQuickProvider('huggingface')">تفعيل 4 موديلات</button></div>
       <div class="key-card"><div class="key-title"><b>Cerebras</b></div><input id="cerebrasKey" type="password" dir="ltr" autocomplete="off" placeholder="مفتاحك"><button class="secondary" onclick="proQuickProvider('cerebras')">تفعيل موديلين</button></div>
       <div class="key-card"><div class="key-title"><b>Mistral</b><a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">المفتاح <svg class="ico"><use href="#i-external"/></svg></a></div><input id="mistralKey" type="password" dir="ltr" autocomplete="off" placeholder="مفتاحك"><button class="secondary" onclick="proQuickProvider('mistral')">تفعيل 3 موديلات</button></div>
@@ -146,7 +172,7 @@
 <script src="session.js?v=2"></script>
 <script src="strategy.js?v=4"></script>
 <script src="history.js?v=1"></script>
-<script src="app.js?v=27"></script>
-<script src="pro.js?v=60"></script>
+<script src="app.js?v=28"></script>
+<script src="pro.js?v=61"></script>
 </body>
 </html>

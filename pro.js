@@ -121,7 +121,7 @@ function proConnect(){
   err('الصق مفتاح AI مجاني واضغط الزر — المفاتيح بتتخزن في متصفحك بس.');
 }
 function proQuickProvider(source){
-  const ids={groq:'groqKey',cerebras:'cerebrasKey',gemini:'geminiKey',
+  const ids={groq:'groqKey',cerebras:'cerebrasKey',gemini:'geminiKey',xai:'xaiKey',
     huggingface:'hfKey',mistral:'mistralKey'}, set=FREE_MODEL_SETS[source];
   if(!set) return;
   const input=proEl(ids[source]), key=(input?.value||'').trim();
@@ -135,7 +135,7 @@ function proQuickProvider(source){
   if(input) input.value='';
   proFillModels(); renderProviders();
   const n=providers().filter(p=>p.api_key&&p.enabled&&p.base_url&&p.model).length;
-  err(`تم ✅ ${set.label} — ${n} موديل جاهز.`);
+  err(`تم ✅ ${set.label} — ${n} موديل جاهز.`+(set.paid?' كل طلب بيتحسب على مفتاحك.':''));
 }
 function proUseLocalBridge(){
   const list=providers(), base='http://localhost:8767/v1', model='openai/gpt-oss-120b';
@@ -903,6 +903,104 @@ function renderRec(r){
     '<p class="rec-note">'+esc(fmt(r.conditions||r.wait_conditions))+' · '+esc(fmt(r.risk||r.risk_note))+
       (r.symbol?(' · '+esc(r.symbol)+' / '+esc(r.tf||'')):'')+'</p>';
 }
+/* ---------- recommendation journal: the only honest measure of reliability ---------- */
+const JOURNAL_KEY='market-ai-journal-v1', JOURNAL_MAX=60;
+const JOURNAL_EXPIRE={M15:96,M30:72,H1:48,H4:24,D1:10};
+function journalLoad(){
+  try{ const o=JSON.parse(localStorage.getItem(JOURNAL_KEY)||'null'); return (o&&Array.isArray(o.items))?o.items:[]; }catch(e){ return []; }
+}
+function journalSave(items){
+  try{ localStorage.setItem(JOURNAL_KEY,JSON.stringify({v:1,items:items.slice(0,JOURNAL_MAX)})); return true; }catch(e){ return false; }
+}
+function journalAdd(d){
+  const sym=proEl('proSymbol')?.value||'XAUUSD';
+  if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
+  const items=journalLoad(), last=items[0];
+  if(last && last.tf===d.tf && last.side===d.side && last.entry===d.entry && Date.now()-last.at<2*3600*1000) return last;
+  const barT=(GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0;
+  const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
+    kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,
+    gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',barT,
+    bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
+    r:null,pnl:null,closedAt:null,lastBarT:barT};
+  items.unshift(it); journalSave(items); journalRender(); return it;
+}
+function journalJudge(it,bars){
+  if(!bars||!bars.length) return false;
+  const bf=(isFinite(it.bf)&&it.bf>0)?it.bf:1;
+  let changed=false, seen=0;
+  for(const b of bars){
+    if(!b || !(b.t>(it.lastBarT||it.barT))) continue;
+    seen++;
+    const hi=b.h*bf, lo=b.l*bf;
+    if(!it.entered){
+      const touch=(it.side==='BUY')?hi>=it.entry:lo<=it.entry;
+      if(!touch){ it.lastBarT=b.t; changed=true; continue; }
+      it.entered=true; it.status='open'; it.enteredAt=b.t;
+    }
+    // Stop is checked first: when one bar hits both, the honest result is a loss.
+    const stopHit=(it.side==='BUY')?lo<=it.stop:hi>=it.stop;
+    const tpHit=(it.side==='BUY')?hi>=it.tp:lo<=it.tp;
+    if(stopHit){ it.status='loss'; it.r=-1; it.pnl=-(it.riskAt||0); it.closedAt=b.t; changed=true; break; }
+    if(tpHit){ it.status='win'; it.r=+(it.rr||2); it.pnl=(it.rr||2)*(it.riskAt||0); it.closedAt=b.t; changed=true; break; }
+    it.lastBarT=b.t; changed=true;
+  }
+  if(!it.entered && it.status==='pending' && seen>=(JOURNAL_EXPIRE[it.tf]||24)){
+    it.status='expired'; it.r=0; it.closedAt=it.lastBarT||it.barT; changed=true;
+  }
+  return changed;
+}
+async function journalRefresh(){
+  const items=journalLoad();
+  if(!items.length){ journalRender(); return; }
+  const tfs=[...new Set(items.filter(i=>i.status==='open'||i.status==='pending').map(i=>i.tf))];
+  const byTf={};
+  await Promise.all(tfs.map(async tf=>{
+    try{ byTf[tf]=await liveGoldBars(tf); }catch(e){ byTf[tf]=null; }
+  }));
+  let changed=false;
+  items.forEach(it=>{
+    if(it.status!=='open'&&it.status!=='pending') return;
+    if(journalJudge(it,byTf[it.tf])) changed=true;
+  });
+  if(changed) journalSave(items);
+  journalRender();
+}
+function jstatus(s){
+  return {win:'ربح',loss:'خسارة',expired:'انتهت',pending:'معلّق',open:'مفتوحة'}[s]||s;
+}
+function journalRender(){
+  const box=proEl('journalOut'), st=proEl('journalStats'); if(!box) return;
+  const items=journalLoad(), done=items.filter(i=>i.r!==null&&i.status!=='expired');
+  const wins=done.filter(i=>i.r>0).length, netR=done.reduce((a,i)=>a+(i.r||0),0);
+  if(st) st.innerHTML=[['مغلقة',String(done.length)],
+    ['نجاح',done.length?Math.round(wins/done.length*100)+'%':'—'],
+    ['صافي R',(netR>0?'+':'')+netR.toFixed(1)]]
+    .map(x=>'<div><b>'+esc(x[1])+'</b><span>'+x[0]+'</span></div>').join('');
+  if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
+  box.innerHTML=items.slice(0,12).map(i=>{
+    const cls=/^(win|loss|expired|pending|open)$/.test(i.status)?i.status:'open';
+    const when=new Date(i.at).toLocaleString('ar-EG',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+    const lv=(isFinite(i.entry)?fmt(i.entry):'—')+' / '+fmt(i.stop)+' / '+fmt(i.tp);
+    return '<div class="jrow"><span class="jtime">'+esc(when)+'</span><span class="jlevels">'+
+      esc(i.tf+' · '+i.side+' · '+lv)+(i.pnl!=null?(' · '+(i.pnl>0?'+':'')+fmt(i.pnl)+'$'):'')+
+      '</span><span class="jbadge '+cls+'">'+esc(jstatus(i.status))+(i.r!=null&&i.r!==0?' '+fmt(i.r)+'R':'')+'</span></div>';
+  }).join('');
+}
+function journalExport(){
+  const items=journalLoad();
+  if(!items.length){ err('السجل فاضي.'); return; }
+  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','gate_pf','ai','status','R','pnl_usd'];
+  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.gatePf,i.ai,i.status,i.r,i.pnl]);
+  const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='market-ai-journal.csv'; a.click(); URL.revokeObjectURL(a.href);
+}
+function journalClear(){
+  if(!confirm('مسح كل التوصيات المسجّلة؟')) return;
+  journalSave([]); journalRender();
+}
 /* ---------- «توليد»: live price → rules → AI review → one concrete trade ---------- */
 // The trade is built from the backtested rules on the newest CLOSED bar, quoted on the
 // broker basis of the live price taken at the moment the button was pressed. The AI only
@@ -955,6 +1053,22 @@ function verdictAr(v){
   if(/^(wait|hold|skip|no[- ]?trade|استنى|انتظر|لا\s)/.test(s)) return 'استنى';
   return String(v).trim();
 }
+/* The model may propose changes, but it may never invent a level that breaks the
+   risk geometry the backtest was measured with. A rejected change is never shown
+   as an executable number — the card keeps the rules' levels and says why. */
+function checkAiLevels(ai,t){
+  if(!ai||verdictAr(ai.verdict)!=='عدّل') return null;
+  const e=Number(ai.entry), s=Number(ai.stop);
+  const tp=Number(Array.isArray(ai.targets)?ai.targets[0]:ai.targets), atr=t.atr||0;
+  if(![e,s,tp].every(isFinite)) return 'التعديل ناقص أرقام — اتجاهلناه واستمرينا على مستويات القواعد.';
+  const dir=t.long?1:-1, risk=(e-s)*dir, reward=(tp-e)*dir;
+  if(risk<=0||reward<=0) return 'التعديل عكّس اتجاه الوقف أو الهدف — اترفض.';
+  if(atr>0&&(risk<0.4*atr||risk>2.5*atr)) return 'وقف الـAI خارج نطاق 0.4–2.5×ATR — اترفض.';
+  if(reward/risk<1.2) return 'نسبة الهدف للوقف عند الـAI أقل من 1.2:1 — اترفض.';
+  if(t.entry!=null&&Math.abs(e-t.entry)>2*(atr||Math.abs(t.entry-t.stop)||1))
+    return 'دخول الـAI بعيد أكتر من 2×ATR عن مستوى القواعد — اترفض.';
+  return null;
+}
 function renderTrade(t){
   const out=proEl('recOut'); if(!out) return;
   if(!t){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
@@ -990,8 +1104,11 @@ function renderTrade(t){
   if(ai&&(ai.verdict||ai.bias)){
     const v=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
     const cls=v==='اعتمد'?'ok':v==='عدّل'?'part':'bad';
-    rows.push(['رأي الـAI','<b class="rec-merge '+cls+'">'+esc(v)+'</b>'+(ai._model?(' <i class="tiny">'+esc(ai._model)+'</i>'):'')]);
-    if(v==='عدّل'&&isFinite(Number(ai.entry)))
+    rows.push(['رأي الـAI','<b class="rec-merge '+cls+'">'+esc(v+(ai._reject?' (مرفوض)':''))+'</b>'+
+      (ai._model?(' <i class="tiny">'+esc(ai._model)+'</i>'):'')]);
+    if(v==='عدّل'&&ai._reject)
+      rows.push(['رفض تعديل الـAI','<b class="rec-merge bad">'+esc(ai._reject)+'</b>']);
+    else if(v==='عدّل'&&isFinite(Number(ai.entry)))
       rows.push(['تعديل الـAI',esc(fmt(ai.entry))+' / '+esc(fmt(ai.stop))+' → '+
         esc(Array.isArray(ai.targets)?ai.targets.map(fmt).join(' / '):fmt(ai.targets))]);
   }
@@ -1068,6 +1185,7 @@ async function proRecommend(){
       GATE_CACHE={key:symbol+':'+tf,at:Date.now(),data:got.gate};
       renderGate(got.gate); renderRules(); renderPlan();
     }
+    const logged=journalAdd(draft);
     renderTrade(draft);
     // 4) Hand the numbers to the AI for review; it may only change them with a reason.
     const models=proSortedModels();
@@ -1100,8 +1218,13 @@ async function proRecommend(){
     }
     if(ai){
       ai._model=model; ai.symbol=symbol; ai.tf=pick;
+      ai._reject=checkAiLevels(ai,draft)||undefined;
       draft.ai=ai;
       proSaveRec(Object.assign({},ai,{_trade:{entry:draft.entry,stop:draft.stop,tp:draft.tp,lots:draft.lots,tf:pick}}));
+      if(logged){
+        const saved=journalLoad(), row=saved.find(x=>x.id===logged.id);
+        if(row){ row.ai=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase(); row.aiModel=model; journalSave(saved); journalRender(); }
+      }
       renderTrade(draft);
       err('صفقة '+draft.side+' على '+pick+' — الـAI ('+model+'): '+(ai.verdict||ai.bias)+'.');
     }else{
@@ -1413,6 +1536,69 @@ async function toggleAuto(){
   }
 }
 
+/* ---------- system health: prove every input before trusting the numbers ---------- */
+async function pingProvider(p){
+  const started=Date.now(), url=p.base_url.replace(/\/$/,'')+'/chat/completions';
+  try{
+    const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),12000);
+    const r=await fetch(url,{method:'POST',signal:ctl.signal,
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.api_key},
+      body:JSON.stringify({model:p.model,messages:[{role:'user',content:'ping'}],max_tokens:1,temperature:0,stream:false})});
+    clearTimeout(tm);
+    return {ok:r.ok,ms:Date.now()-started,code:r.status};
+  }catch(e){ return {ok:false,ms:Date.now()-started,err:(e&&e.message)||'فشل'}; }
+}
+function healthRow(rows,key,val,state){ rows.push({key,val,state}); }
+async function runHealth(){
+  const box=proEl('healthOut'); if(!box) return;
+  box.innerHTML='<p class="muted tiny">جاري الفحص…</p>';
+  const rows=[], now=Date.now();
+  const tick=(typeof GOLD_TICK!=='undefined')?GOLD_TICK:null;
+  if(tick&&tick.price&&tick.at){
+    const age=Math.round((now-tick.at)/1000);
+    healthRow(rows,'السعر',fmt(tick.price)+' $ · '+(tick.source||'—')+' · '+age+'ث',age<=120?'ok':age<=600?'warn':'bad');
+  }else healthRow(rows,'السعر','مش متاح','bad');
+  const tf=proEl('proInterval')?.value||'H1';
+  try{
+    const got=await gateCandles('XAUUSD',tf), cs=got.candles||[], last=cs.length?cs[cs.length-1]:null;
+    const age=last?Math.round((now-last.t*1000)/60000):null;
+    const maxAge=(TF_MIN[tf]||60)*4;
+    healthRow(rows,'الشموع',cs.length+' شمعة · آخر إغلاق '+(age==null?'—':age+'د')+' · '+got.source,
+      cs.length>=100&&age!=null&&age<maxAge?'ok':cs.length>=100?'warn':'bad');
+  }catch(e){ healthRow(rows,'الشموع','فشل التحميل: '+((e&&e.message)||e),'bad'); }
+  try{
+    const g=await ensureGate();
+    healthRow(rows,'البوابة',g?((g.pass?'مقبول':'مرفوض')+' · PF '+fmt(g.pf)+' · '+fmt(g.trades)+' صفقة'+(g.at?' · '+ageLabel(g.at):'')):'—',
+      g?(g.pass?'ok':'warn'):'bad');
+  }catch(e){ healthRow(rows,'البوابة','فشل','bad'); }
+  const models=proEnabledModels().slice(0,6);
+  if(!models.length) healthRow(rows,'نماذج AI','مفيش مفاتيح — افتح «ربط AI»','warn');
+  else{
+    const res=await Promise.all(models.map(async p=>({p,r:await pingProvider(p)})));
+    res.forEach(function(x){
+      healthRow(rows,'AI',x.p.name+' / '+x.p.model+' · '+(x.r.ok?'جاهز':'فشل')+' · '+x.r.ms+'ms'+(x.r.code?(' · HTTP '+x.r.code):''),
+        x.r.ok?'ok':(x.r.ms>=12000?'warn':'bad'));
+    });
+  }
+  let bytes=0;
+  try{ for(const k in localStorage){ if(Object.prototype.hasOwnProperty.call(localStorage,k)) bytes+=(localStorage.getItem(k)||'').length+k.length; } }catch(e){}
+  healthRow(rows,'التخزين',Math.round(bytes/1024)+'KB · '+providers().length+' مزود · '+journalLoad().length+' توصية','ok');
+  const sw=(typeof navigator!=='undefined'&&navigator.serviceWorker)?navigator.serviceWorker.controller:null;
+  healthRow(rows,'PWA',sw?'مثبّت ونشط':'مش مثبّت — أعد فتح الرابط',sw?'ok':'warn');
+  try{
+    const r=await fetch(location.href,{method:'HEAD',cache:'no-store'});
+    const d=r.headers.get('date'), diff=d?Math.abs(Date.now()-new Date(d).getTime()):null;
+    healthRow(rows,'ساعة الجهاز',diff==null?'غير معروف':('فرق '+Math.round(diff/1000)+' ثانية عن الخادم'),
+      diff==null?'warn':diff<120000?'ok':'bad');
+  }catch(e){ healthRow(rows,'ساعة الجهاز','ما اتقاسش','warn'); }
+  const bad=rows.filter(r=>r.state==='bad').length, warn=rows.filter(r=>r.state==='warn').length;
+  box.innerHTML='<p class="muted tiny">'+(bad||warn
+    ?'انتبه: '+bad+' مشكلة و'+warn+' تحذير — اقرأ التفاصيل قبل ما تعتمد على التوصية.'
+    :'كل الأنظمة سليمة — البيانات حية والموديلات جاهزة.')+'</p>'+
+    rows.map(r=>'<div class="hrow"><span class="hk">'+esc(r.key)+'</span><span class="hv">'+esc(r.val)+
+      '</span><span class="hs '+r.state+'">'+(r.state==='ok'?'✓':r.state==='warn'?'!':'✕')+'</span></div>').join('');
+  const stamp=proEl('healthStamp'); if(stamp) stamp.textContent=proTime();
+}
 function renderSkeleton(){
   const gate=proEl('ctxGate');
   if(gate && !GATE_CACHE.data){ gate.className='gate loading'; gate.innerHTML='<b>بوابة الباكتيست</b> · بتحمّل تاريخ الذهب…'; }
@@ -1500,6 +1686,8 @@ function proInit(){
   // Paint the shell at once, then fill it: the history download starts here so it
   // overlaps the live snapshot instead of waiting for it.
   renderSkeleton();
+  journalRender();
+  setTimeout(()=>{ journalRefresh().catch(()=>{}); },6000);
   ensureGate();
   refreshContext();
   startLiveTicker();

@@ -129,6 +129,41 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .mini-btn{padding:6px 12px;font-size:10.5px;font-weight:750;border:0;color:#fff;border-radius:9px;
   background:linear-gradient(135deg,var(--accent),var(--accent-2))}
 .foot-note{font-size:10px;color:var(--muted);line-height:1.7;margin:2px 4px 0}
+/* trade journal — every generated trade is checked against later closed bars */
+.jstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:9px}
+.jstats div{background:var(--panel3);border:1px solid var(--line);border-radius:9px;padding:6px 8px}
+.jstats b{display:block;font-size:13px;color:var(--txt);font-variant-numeric:tabular-nums}
+.jstats span{font-size:9.5px;color:var(--muted)}
+.jlist{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.jrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;
+  border:1px solid var(--line);border-radius:9px;padding:7px 9px;font-size:10.5px}
+.jrow .jtime{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.jrow .jlevels{color:var(--muted);line-height:1.5}
+.jbadge{padding:2px 8px;border-radius:999px;font-weight:800;font-size:9.5px;white-space:nowrap}
+.jbadge.win{color:var(--green);background:var(--green-soft)}
+.jbadge.loss{color:var(--red);background:var(--red-soft)}
+.jbadge.open,.jbadge.pending{color:var(--accent);background:var(--accent-soft)}
+.jbadge.expired{color:var(--muted);background:var(--panel3)}
+.jfoot{display:flex;gap:6px;margin-top:9px}
+.jfoot .mini-btn{flex:1;background:var(--panel3);color:var(--muted);border:1px solid var(--line)}
+.jfoot .mini-btn:hover{color:var(--accent);border-color:var(--line2)}
+/* system health check */
+.panel-health summary{list-style:none;cursor:pointer}
+.panel-health summary::-webkit-details-marker{display:none}
+.panel-health summary::after{content:"+";margin-inline-start:auto;color:var(--muted);font-size:14px}
+.panel-health[open] summary::after{content:"−"}
+.panel-health .panel-head{margin-bottom:0}
+.health-act{margin:10px 0 8px}
+.hlist{display:flex;flex-direction:column;gap:6px}
+.hrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;font-size:10.5px;
+  border-bottom:1px dashed var(--line);padding:5px 0}
+.hrow:last-child{border-bottom:0}
+.hrow .hk{color:var(--muted);white-space:nowrap}
+.hrow .hv{color:var(--txt);line-height:1.5}
+.hrow .hs{font-weight:800;font-size:10px}
+.hs.ok{color:var(--green)} .hs.warn{color:#f0b64a} .hs.bad{color:var(--red)}
+.key-title .tiny-pill{font-size:9px;padding:2px 7px;border-radius:99px;color:var(--red);
+  border:1px solid rgba(255,92,116,.45);background:var(--red-soft)}
 .rec-out{min-height:20px}
 .rec-row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line);
   font-size:12px}
