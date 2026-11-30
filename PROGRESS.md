@@ -424,3 +424,12 @@
 - **اكتشاف مهم أثناء التحقق**: الـworkflow كان **فاشل فعليًا** — Binance بترد **HTTP 451** على سيرفرات GitHub (US). اتضاف سلسلة مصادر للشموع: `api.binance.com` → `data-api.binance.vision` → `okx.com` (PAXG-USDT)، مع لوج بيقول أي مصدر رد وفشل واضح لو كلهم وقعوا.
 - **اتحقق**: محلي بـstub يرفض binance → `binance-vision (1000 bars)` · رفض binance+vision → `okx (300 bars)` · رفض الكل → رسالة فيها سبب كل مصدر. وعلى GitHub: تشغيل `46326550314` = **success** و`candles: binance-vision (1000 bars)` → `D1 1631/2285 · PF 2.18 / 79 -> pass` → `no fresh setup — no alert`.
 - يعني قناة التنبيه رجعت شغالة بعد ما كانت واقفة، والـAI جاهز يولّع لحظة ما يتضاف `GROQ_API_KEY`.
+
+## Step 43 — تنبيه لمس سعر الأمر المعلّق H4
+- المستوى كان محسوب في المتصفح بس (localStorage)، فالوركفلو مكانش شايفه. اتعملت نفس المعادلة في `push/check.js`: `pendingOrder()` بتاخد كلاوس RSI 50 من شموع `ORDER_TF` (افتراضي H4) على ناحية الترند (`strategyPlan` + `rsiCrossLevels`)، وبترجع null لو فيه إشارة حقيقية على نفس الشمعة.
+- **تثبيت المستوى**: `orderLevel` في `.state.json` بمفتاح `H4|bar|side` — بيتحسب مرة لكل شمعة مقفولة ويتعاد استخدامه (زي الكارت)، فمينفعش يتزحزح بين التشغيلات.
+- **اللمس**: السعر الحالي من فيد البروكر (TradingView scanner) أو ذيل أحدث شمعة، أيهم وصل الأول — على نفس أساس التسعير بتاع المستوى.
+- **مرة واحدة لكل مستوى**: `state.order = H4|side|entry`؛ بعد الإرسال مفيش تكرار حتى لو السعر فضل تحته.
+- **سطر الـAI** جوّا نفس التنبيه (`aiVerdict(..., 'pending-order touch')`).
+- التحقق: شموع history H4 → `3605.99 / stop 3685.85 / tp 3446.27` = نفس أرقام الكارت · `PRICE_OVERRIDE=3600` → `touched true` · إعادة تشغيل بنفس المستوى → `already alerted … skipping` · تشغيل GitHub `46327431804` = success وفيه `order H4: level frozen at 3606.00 · SELL · price 3686.22 · touched false`.
+- ملاحظة: الـcron كل ساعة، فاللمس بيوصل خلال ساعة كحد أقصى (وفحص الذيل بيلقط أي مسّة حصلت قبل التشغيل).
