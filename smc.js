@@ -72,7 +72,11 @@
       // keep only recent (last 5)
       obs.push(ob);
     }
-    return obs.slice(-6);
+    // dedupe by (type,t,top,bottom)
+    const seen=new Set();
+    const uniq=[];
+    for(const o of obs){const k=o.type+'|'+o.t+'|'+o.top+'|'+o.bottom;if(seen.has(k))continue;seen.add(k);uniq.push(o);}
+    return uniq.slice(-6);
   }
 
   function fairValueGaps(cs) {
