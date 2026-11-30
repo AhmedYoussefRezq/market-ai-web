@@ -1092,6 +1092,7 @@ function renderTrade(t){
   const gate=t.gate||null;
   const rows=[];
   rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
+   if(t.source) rows.push(['المصدر',t.source==='ai'?'<b class="rec-merge ok">توليد الـAI</b>':'<b class="rec-merge part">قواعد الباكتيست</b>']);
   if(t.hold) rows.push(['المدة المتوقعة','~'+esc(t.hold)+' <i class="tiny">(متوسط '+esc(t.gateTrades)+' صفقة باكتيست)</i>']);
   rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
@@ -1142,6 +1143,57 @@ function renderTrade(t){
     :'';
   out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+warn+
     '<p class="rec-note">'+note+'</p>';
+}
+/* ---------- turn an AI answer into an executable, validated trade ---------- */
+// The model is now the generator, not just a reviewer: it receives the rules engine's
+// read (indicators, gate, news) and proposes its own levels. Every level is then
+// re-checked against the same risk geometry the backtest was measured with, so a
+// hallucinated stop or target can never reach the card.
+function aiToTrade(ai, base, live){
+  if(!ai) return null;
+  const bias=String(ai.bias||'').toUpperCase();
+  if(!['BUY','SELL','WAIT'].includes(bias)) return null;
+  const long=bias==='BUY';
+  const entry=Number(ai.entry), stop=Number(ai.stop);
+  const targets=Array.isArray(ai.targets)?ai.targets.map(Number):[Number(ai.take_profit)];
+  const tp=targets.filter(isFinite)[0];
+  const rrIn=Number(ai.risk_reward);
+  const gate=base.gate;
+  let hasLevels=isFinite(entry)&&isFinite(stop)&&isFinite(tp)&&bias!=='WAIT';
+  if(hasLevels){
+    const dir=long?1:-1, risk=(entry-stop)*dir, reward=(tp-entry)*dir, atr=base.atr||0;
+    if(!(risk>0&&reward>0)) hasLevels=false;
+    else if(atr>0&&(risk<0.3*atr||risk>3*atr)) hasLevels=false;
+    else if(reward/risk<1.2) hasLevels=false;
+    else if(isFinite(live)&&atr>0&&Math.abs(entry-live)>5*atr) hasLevels=false;
+  }
+  if(gate && !gate.pass) hasLevels=false;
+  const side=bias==='WAIT' ? (base.side||'BUY') : bias;
+  const kind=hasLevels?'market':'none';
+  let lots=0,riskAt=0,dist=0,bal=0,riskPct=0,wantPct=0,needBal=0,overRisk=false;
+  if(hasLevels){
+    dist=Math.abs(entry-stop);
+    const prefs=planPrefs(), b=+prefs.bal||0, rp=+prefs.risk||0;
+    const money=b*rp/100;
+    const raw=dist>0?money/(dist*100):0;
+    lots=Math.max(0.01,Math.floor(raw*100)/100);
+    riskAt=+(dist*lots*100).toFixed(2);
+    wantPct=+rp.toFixed(2); const actualPct=b>0?+(riskAt/b*100).toFixed(2):0;
+    riskPct=actualPct; needBal=rp>0?+(riskAt/(rp/100)).toFixed(2):0;
+    overRisk=b>0&&rp>0&&actualPct>wantPct+0.02; bal=b;
+  }
+  const rrCalc=hasLevels? +(Math.abs(tp-entry)/Math.abs(entry-stop)).toFixed(2) : null;
+  return Object.assign({},base,{
+    side, long, ready:bias!=='WAIT', kind,
+    entry:hasLevels?+entry.toFixed(2):null,
+    stop:hasLevels?+stop.toFixed(2):null,
+    tp:hasLevels?+tp.toFixed(2):null,
+    dist:hasLevels?+dist.toFixed(2):0, lots, riskAt, rr:isFinite(rrIn)?rrIn:(rrCalc||base.rr),
+    bal, riskPct, wantPct, needBal, overRisk,
+    gap:hasLevels&&isFinite(live)?+(entry-live).toFixed(2):null,
+    source:'ai', ai:ai,
+    conf:isFinite(Number(ai.confidence))?Number(ai.confidence):(base.conf||null)
+  });
 }
 async function proRecommend(){
   if(PRO_BUSY) return;
@@ -1225,7 +1277,7 @@ async function proRecommend(){
          side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
-    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. راجع الصفقة بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const q='السياق فيه trade_draft محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
     let ai=null, model=null;
@@ -1236,16 +1288,27 @@ async function proRecommend(){
     }
     if(ai){
       ai._model=model; ai.symbol=symbol; ai.tf=pick;
-      ai._reject=checkAiLevels(ai,draft)||undefined;
-      draft.ai=ai;
-      proSaveRec(Object.assign({},ai,{_trade:{entry:draft.entry,stop:draft.stop,tp:draft.tp,lots:draft.lots,tf:pick}}));
+      // AI is the generator now: build an executable trade from its levels, validated.
+      const final=aiToTrade(ai,draft,live) || draft;
+      final.source = (final===draft) ? 'rules' : 'ai';
+      final.ai=ai;
+      ai._reject = (final.source==='ai') ? null : (checkAiLevels(ai,draft)||undefined);
+      proSaveRec(Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source}));
       if(logged){
         const saved=journalLoad(), row=saved.find(x=>x.id===logged.id);
-        if(row){ row.ai=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase(); row.aiModel=model; journalSave(saved); journalRender(); }
+        if(row){
+          row.ai=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
+          row.aiModel=model;
+          if(final.entry!=null){ row.entry=final.entry; row.stop=final.stop; row.tp=final.tp; row.side=final.side;
+            row.kind=final.kind; row.lots=final.lots; row.riskAt=final.riskAt; row.rr=final.rr; }
+          journalSave(saved); journalRender();
+        }
       }
-      renderTrade(draft);
-      err('صفقة '+draft.side+' على '+pick+' — الـAI ('+model+'): '+(ai.verdict||ai.bias)+'.');
+      renderTrade(final);
+      err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.');
     }else{
+      draft.source='rules';
+      renderTrade(draft);
       err('الصفقة اتحسبت من القواعد، لكن الـAI مرجعش رأي — جرّب موديل تاني.');
     }
   }catch(e){
