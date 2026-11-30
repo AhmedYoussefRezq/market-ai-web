@@ -129,6 +129,29 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .mini-btn{padding:6px 12px;font-size:10.5px;font-weight:750;border:0;color:#fff;border-radius:9px;
   background:linear-gradient(135deg,var(--accent),var(--accent-2))}
 .foot-note{font-size:10px;color:var(--muted);line-height:1.7;margin:2px 4px 0}
+/* big one-tap generate button */
+.rec-gen-btn{padding:10px 18px;font-size:12.5px;font-weight:800;border:0;color:#fff;border-radius:12px;
+  background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 6px 18px rgba(108,140,255,.35);
+  cursor:pointer;transition:transform .12s ease,box-shadow .12s ease}
+.rec-gen-btn:hover{transform:translateY(-1px);box-shadow:0 8px 22px rgba(108,140,255,.45)}
+.rec-gen-btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.rec-hint{font-size:10.5px;color:var(--muted);margin:0 0 10px;line-height:1.6}
+/* onboarding modal */
+.onboard{max-width:520px}
+.onboard-steps{margin:8px 0 12px;padding-inline-start:20px;display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.7}
+.onboard-steps b{color:var(--txt)}
+.onboard-steps li{color:var(--muted)}
+/* confidence gauge */
+.conf-gauge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:10px;font-weight:800}
+.conf-high{color:var(--green);background:var(--green-soft)}
+.conf-mid{color:#f0b64a;background:rgba(240,182,74,.12)}
+.conf-low{color:var(--red);background:var(--red-soft)}
+/* no-setup helper */
+.nosetup{margin-top:8px;padding:9px 11px;border-radius:10px;font-size:11px;line-height:1.7;
+  border:1px solid rgba(255,92,116,.35);background:var(--red-soft)}
+.nosetup b{color:var(--red)}
+.nosetup button{margin-top:6px;padding:6px 12px;border:0;border-radius:9px;font-size:10.5px;
+  font-weight:750;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent-2));cursor:pointer}
 /* trade journal — every generated trade is checked against later closed bars */
 .jstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:9px}
 .jstats div{background:var(--panel3);border:1px solid var(--line);border-radius:9px;padding:6px 8px}

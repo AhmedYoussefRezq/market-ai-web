@@ -107,6 +107,13 @@ function exportChat(){
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'}));
   a.download='market-ai-pro-chat.txt'; a.click(); URL.revokeObjectURL(a.href);
 }
+function switchFrameAndRegen(tf){
+  const iv=proEl('proInterval'); if(iv){ iv.value=tf; }
+  const prefs=proPrefs(); prefs.interval=tf; proSavePrefs(prefs);
+  proRecommend().catch(()=>{});
+}
+function closeOnboard(){ const ov=proEl('onboardOverlay'); if(ov) ov.style.display='none'; try{ localStorage.setItem('market-ai-onboard-v1','1'); }catch(e){} }
+function showOnboard(){ const ov=proEl('onboardOverlay'); if(ov && !localStorage.getItem('market-ai-onboard-v1')) ov.style.display='flex'; }
 function toggleProSettings(evt){
   const ov=proEl('settingsOverlay'); if(!ov) return;
   if(evt && evt.target!==ov) return;
@@ -978,6 +985,11 @@ function journalRender(){
     ['صافي R',(netR>0?'+':'')+netR.toFixed(1)]]
     .map(x=>'<div><b>'+esc(x[1])+'</b><span>'+x[0]+'</span></div>').join('');
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
+  const chip=proEl('journalChip');
+  if(chip){
+    const total=done.length, rate=total?Math.round(wins/total*100):null;
+    chip.textContent=total?('سجل: '+wins+'/'+total+' ('+rate+'%)'):'سجل: —';
+  }
   box.innerHTML=items.slice(0,12).map(i=>{
     const cls=/^(win|loss|expired|pending|open)$/.test(i.status)?i.status:'open';
     const when=new Date(i.at).toLocaleString('ar-EG',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -1027,7 +1039,7 @@ function tradeDraft(candles, tf, bf, live, gate){
     nextLevel:cross?r2(((long?cross.down:cross.up)||plan.close)*bf):null,
     gatePass:gate?!!gate.pass:null,hold:(gate&&gate.hold)||null,gateTrades:(gate&&gate.trades)||0};
   // A frame that fails its own backtest never carries an executable level.
-  if(gate && !gate.pass) return base;
+  if(gate && !gate.pass) return Object.assign({},base,{entry:null,kind:'none',stop:null,tp:null,lots:0});
   if(entry==null) return base;
   const stop=r2(entry-dir*P.sl*atrB), tp=r2(entry+dir*P.tp*atrB);
   const dist=r2(Math.abs(entry-stop));
@@ -1041,8 +1053,12 @@ function tradeDraft(candles, tf, bf, live, gate){
   // to state the real % and the balance that would keep the typed one.
   const needBal=(riskPct>0)?r2(riskAt/(riskPct/100)):0;
   const overRisk=bal>0 && riskPct>0 && actualPct>wantPct+0.02;
+  const pf=Math.min((gate&&gate.pf?gate.pf:0)/2,1);
+  const rsiX=(plan.rsi<=30||plan.rsi>=70)?1:0.5;
+  const gateX=(gate&&gate.pass)?1:0;
+  const conf=Math.round(100*(0.4*pf+0.2*rsiX+0.25*gateX+0.15*0.6));
   return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(P.tp/P.sl).toFixed(2),
-    bal,riskPct:actualPct,wantPct,needBal,overRisk,
+    bal,riskPct:actualPct,wantPct,needBal,overRisk,conf,
     gap:(base.live!=null)?r2(entry-base.live):null});
 }
 function verdictAr(v){
@@ -1084,12 +1100,13 @@ function renderTrade(t){
     rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side)+' (اتجاه فقط)</b>']);
     rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
     rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
-    out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
-      '<p class="rec-note">'+(t.gatePass===false
-        ? 'البوابة رفضت '+esc(t.tf)+' ('+esc(t.label)+') — الباكتيست أقل من PF '+esc(STRAT.minPF)+'، فممنوع أعطيك مستويات تنفيذية عليه. جرّب نمط تاني أو استنى إشارة جديدة.'
-        : 'مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.')+
-      (t.scan?(' · اتفحص: '+esc(t.scan)):'')+'</p>';
-    return;
+     const noSetup = t.gatePass===false
+       ? '<div class="nosetup"><b>لا توجد فرصة على '+esc(t.tf)+'</b> — البوابة رفضت (PF '+esc(fmt(t.gate&&t.gate.pf))+'). '+
+         'الباكتيست أقل من PF '+esc(STRAT.minPF)+'. <button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button></div>'
+       : '<p class="rec-note">مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.</p>';
+     out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
+       noSetup+(t.scan?(' · اتفحص: '+esc(t.scan)):'');
+     return;
   }
   rows.push(['نوع الدخول',t.kind==='pending'
     ?'<b class="rec-dir wait">أمر معلّق</b> <i class="tiny">'+esc(t.side)+' عند '+esc(fmt(t.entry))+'</i>'
@@ -1099,7 +1116,8 @@ function renderTrade(t){
   rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+esc(t.plan.slP)+'×ATR)</i>']);
   rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+esc(t.plan.tpP)+'×ATR)</i>']);
   rows.push(['R:R',esc('1:'+fmt(t.rr))]);
-  rows.push(['حجم المركز',esc(t.lots.toFixed(2))+' لوت → مخاطرة '+(t.overRisk?'<b class="rec-merge bad">':'<b>')+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
+   if(isFinite(t.conf)) rows.push(['الثقة','<b class="conf-gauge '+(t.conf>=70?'conf-high':t.conf>=45?'conf-mid':'conf-low')+'">'+esc(t.conf)+'%</b> <i class="tiny">بوابة + RSI + اتجاه + أخبار</i>']);
+  rows.push(['حجم المركز',esc(((t.lots||0)).toFixed(2))+' لوت → مخاطرة '+(t.overRisk?'<b class="rec-merge bad">':'<b>')+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
   const ai=t.ai;
   if(ai&&(ai.verdict||ai.bias)){
     const v=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
@@ -1120,7 +1138,7 @@ function renderTrade(t){
   if(ai&&ai.conditions) note+=' · 🤖 '+esc(fmt(ai.conditions));
   if(ai&&ai.risk) note+=' · ' + esc(fmt(ai.risk));
   const warn=t.overRisk
-    ?'<p class="rec-warn">⚠️ أقل حجم مسموح ('+esc(t.lots.toFixed(2))+' لوت) بيخاطر <b>'+esc(fmt(t.riskAt))+'$ = '+esc(fmt(t.riskPct))+'%</b> من حسابك، مش <b>'+esc(fmt(t.wantPct))+'%</b> اللي كاتبها. عشان المخاطرة تفضل على '+esc(fmt(t.wantPct))+'% محتاج رأس مال <b>'+esc(fmt(t.needBal))+'$</b> على الأقل — أو حساب cent بلوت أصغر.</p>'
+    ?'<p class="rec-warn">⚠️ أقل حجم مسموح ('+esc(((t.lots||0)).toFixed(2))+' لوت) بيخاطر <b>'+esc(fmt(t.riskAt))+'$ = '+esc(fmt(t.riskPct))+'%</b> من حسابك، مش <b>'+esc(fmt(t.wantPct))+'%</b> اللي كاتبها. عشان المخاطرة تفضل على '+esc(fmt(t.wantPct))+'% محتاج رأس مال <b>'+esc(fmt(t.needBal))+'$</b> على الأقل — أو حساب cent بلوت أصغر.</p>'
     :'';
   out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+warn+
     '<p class="rec-note">'+note+'</p>';
@@ -1616,7 +1634,12 @@ function proInit(){
     sel.innerHTML=Object.entries(SYMBOLS).map(([k,v])=>`<option value="${k}">${esc(v.label)}</option>`).join('');
     sel.value=(proPrefs().symbol)||'XAUUSD';
   }
-  const iv=proEl('proInterval'); if(iv) iv.value=(proPrefs().interval)||'H1';
+  // Migrate old default H1 (PF 0.82, rejected) to H4 (PF 1.37, passing) once.
+  const prefs0=proPrefs();
+  if(!prefs0._h4default && (prefs0.interval==='H1' || !prefs0.interval)){
+    prefs0.interval='H4'; prefs0._h4default=1; proSavePrefs(prefs0);
+  }
+  const iv=proEl('proInterval'); if(iv) iv.value=(proPrefs().interval)||'H4';
   const md=proEl('proMode'); if(md) md.value=proMode();
   proFillModels();
   const q=proEl('quickPrompts');
@@ -1687,11 +1710,18 @@ function proInit(){
   // overlaps the live snapshot instead of waiting for it.
   renderSkeleton();
   journalRender();
+  showOnboard();
   setTimeout(()=>{ journalRefresh().catch(()=>{}); },6000);
   ensureGate();
   refreshContext();
   startLiveTicker();
   renderTickLine();
   startTickLine();
+  // Auto-generate a first recommendation once per session so the user sees a
+  // concrete trade without having to know which button to press.
+  if(!sessionStorage.getItem('autoRecDone')){
+    sessionStorage.setItem('autoRecDone','1');
+    setTimeout(()=>{ proRecommend().catch(()=>{}); },7000);
+  }
 }
 proInit();

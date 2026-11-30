@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=11">
-    <link rel="stylesheet" href="pro.css?v=31">
+    <link rel="stylesheet" href="pro.css?v=32">
 </head>
 <body class="pro">
 
@@ -35,6 +35,7 @@
     <span class="pill">ANALYSIS ONLY</span>
   </div>
   <div class="top-actions">
+    <span class="pill" id="journalChip" title="نسبة نجاح التوصيات المسجّلة">سجل: —</span>
     <button class="key-btn" onclick="toggleProSettings()"><svg class="ico"><use href="#i-key"/></svg><span>ربط AI</span></button>
   </div>
 </header>
@@ -43,7 +44,7 @@
   <label>الأداة<select id="proSymbol"></select></label>
   <label>الفريم<select id="proInterval">
     <option value="M15">M15</option><option value="M30">M30</option>
-    <option value="H1" selected>H1</option><option value="H4">H4</option><option value="D1">D1</option>
+    <option value="H1">H1</option><option value="H4" selected>H4</option><option value="D1">D1</option>
   </select></label>
   <label>النمط<select id="proMode">
     <option value="auto">تلقائي (الأفضل)</option><option value="fast">قصير المدى · H4</option><option value="swing">سوينج · D1</option>
@@ -59,8 +60,9 @@
 <div class="workspace">
   <aside class="rail">
     <section class="panel panel-rec">
-      <div class="panel-head"><span>التوصية الحالية</span><button class="mini-btn" id="recBtn" onclick="proRecommend()">توليد</button></div>
-      <div id="recOut" class="rec-out"><p class="muted">اضغط «توليد» لتحليل السوق وإعطاء دخول ووقف وهدف.</p></div>
+      <div class="panel-head"><span>التوصية الحالية</span><button class="rec-gen-btn" id="recBtn" onclick="proRecommend()">توليد توصية</button></div>
+      <p class="rec-hint">اضغط الزر → التطبيق يحلّل السوق تلقائياً ويعطي دخول/وقف/هدف. لا تحتاج اختيار فريم يدوياً.</p>
+      <div id="recOut" class="rec-out"><p class="muted">اضغط «توليد توصية» لتحليل السوق وإعطاء دخول ووقف وهدف.</p></div>
     </section>
     <section class="panel panel-journal">
       <div class="panel-head"><span>سجل التوصيات</span><button class="mini-btn" id="journalBtn" onclick="journalRefresh()">تحديث</button></div>
@@ -169,10 +171,23 @@
   </div>
 </div>
 
+<div class="overlay" id="onboardOverlay" style="display:none">
+  <div class="drawer onboard" onclick="event.stopPropagation()">
+    <div class="drawer-head"><h2>كيف تستخدم Market AI Pro</h2>
+      <button class="icon-btn" onclick="closeOnboard()" title="إغلاق"><svg class="ico"><use href="#i-close"/></svg></button></div>
+    <ol class="onboard-steps">
+      <li><b>ربط AI (اختياري)</b> — الصق مفتاح Groq أو Gemini في «ربط AI». بدون مفتاح، التوصية تُحسب من قواعد الباكتيست بس.</li>
+      <li><b>توليد توصية</b> — اضغط «توليد توصية». التطبيق يختار أفضل فريم تلقائياً (H4/D1) ويعطي دخول/وقف/هدف.</li>
+      <li><b>تابع السجل</b> — كل توصية تُحفظ في «سجل التوصيات» وتتقيّم تلقائياً (هدف/وقف). شاهد نسبة النجاح في الأعلى.</li>
+    </ol>
+    <p class="muted tiny">تحليل وتوصيات فقط — بدون تنفيذ أوامر. الـ AI ممكن يغلط، راجع الأرقام.</p>
+    <button class="rec-gen-btn" onclick="closeOnboard()">فهمت، ابدأ</button>
+  </div>
+</div>
 <script src="session.js?v=2"></script>
 <script src="strategy.js?v=4"></script>
 <script src="history.js?v=1"></script>
-<script src="app.js?v=28"></script>
-<script src="pro.js?v=61"></script>
+<script src="app.js?v=29"></script>
+<script src="pro.js?v=62"></script>
 </body>
 </html>
