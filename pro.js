@@ -978,7 +978,19 @@ function journalDrop(id){
 }
 /* ---------- data guard: no level is quoted on an unverifiable price ---------- */
 const DATA_MAX_PRICE_AGE=10*60*1000;   // a dealer quote older than 10 min is not live
-const DATA_MAX_BASIS_PCT=2;            // broker spot vs PAXG candles must be sane
+// A flat 2% limit is wrong for every frame: gold can legitimately travel more than that
+// between a D1 close and the live quote, and blocking then hid a perfectly valid shorter
+// frame. The limit allows ~2 bars of the frame's own ATR and never drops below the 2% floor.
+const DATA_MAX_BASIS_PCT=2;
+const DATA_MAX_BASIS_ATR=2;
+function basisLimitPct(candles){
+  const last=(candles&&candles.length)?candles[candles.length-1]:null;
+  if(!last||!(last.c>0)) return DATA_MAX_BASIS_PCT;
+  let atr=0;
+  try{ atr=(atrFor(candles)?.get(last.t))||0; }catch(e){ atr=0; }
+  if(!(atr>0)) return DATA_MAX_BASIS_PCT;
+  return Math.max(DATA_MAX_BASIS_PCT,+(atr/last.c*100*DATA_MAX_BASIS_ATR).toFixed(2));
+}
 function dataGuard(live, tick, candles, tf){
   if(live==null)
     return {block:true,msg:'مش قادر أجيب سعر البروكر دلوقتي — مفيش توصية على سعر مش مؤكد.'};
@@ -996,8 +1008,9 @@ function dataGuard(live, tick, candles, tf){
     if(open && ageMin>tfMin*2+10)
       return {block:true,msg:'شموع '+tf+' متأخرة (~'+Math.round(ageMin)+' دقيقة) — التحليل متوقف.'};
     const basis=Math.abs(live/last.c-1)*100;
-    if(isFinite(basis) && basis>DATA_MAX_BASIS_PCT)
-      return {block:true,msg:'سعر البروكر بعيد '+basis.toFixed(1)+'% عن شموع السوق — في حاجة غلط في البيانات.'};
+    const limit=basisLimitPct(candles);
+    if(isFinite(basis) && basis>limit)
+      return {block:true,reason:'فرق '+basis.toFixed(1)+'% والحد '+limit+'%'};
   }
   return {block:false};
 }
@@ -1231,9 +1244,9 @@ function tradeDraft(candles, tf, bf, live, gate){
     if(trig!=null){ entry=r2(trig*bf); kind='pending'; }
   }
   const base={tf,prof,label:P.label||'',plan,ready,long,side:long?'BUY':'SELL',atr:atrB,rsi:plan.rsi,kind,entry,
-    live:isFinite(live)?+live.toFixed(2):null,basis_pct:bf===1?null:+((bf-1)*100).toFixed(2),
+    live:Number.isFinite(live)?+live.toFixed(2):null,basis_pct:bf===1?null:+((bf-1)*100).toFixed(2),
     nextLevel:cross?r2(((long?cross.down:cross.up)||plan.close)*bf):null,
-    far: (entry!=null && isFinite(live) && atrB>0) ? (Math.abs(entry-live)>2*atrB) : false,
+    far: (entry!=null && Number.isFinite(live) && atrB>0) ? (Math.abs(entry-live)>2*atrB) : false,
     gatePass:gate?!!gate.pass:null,hold:(gate&&gate.hold)||null,gateTrades:(gate&&gate.trades)||0};
   // A frame that fails its own backtest never carries an executable level.
   if(gate && !gate.pass) return Object.assign({},base,{entry:null,kind:'none',stop:null,tp:null,lots:0});
@@ -1447,7 +1460,7 @@ function aiToTrade(ai, base, live){
     if(!(risk>0&&reward>0)) hasLevels=false;
     else if(atr>0&&(risk<0.3*atr||risk>3*atr)) hasLevels=false;
     else if(reward/risk<1.2) hasLevels=false;
-    else if(isFinite(live)&&atr>0&&Math.abs(entry-live)>5*atr) hasLevels=false;
+    else if(Number.isFinite(live)&&atr>0&&Math.abs(entry-live)>5*atr) hasLevels=false;
   }
   if(gate && !gate.pass) hasLevels=false;
   const side=bias==='WAIT' ? (base.side||'BUY') : bias;
@@ -1475,9 +1488,9 @@ function aiToTrade(ai, base, live){
     // Always show the R:R the validated levels actually produce, never the model's claim.
     rr:hasLevels?(rrCalc||base.rr):(isFinite(rrIn)?rrIn:base.rr),
     bal, riskPct, wantPct, needBal, overRisk,
-    gap:hasLevels&&isFinite(live)?+(entry-live).toFixed(2):null,
+    gap:hasLevels&&Number.isFinite(live)?+(entry-live).toFixed(2):null,
     // Recompute "too far" against the AI entry, not the rules draft entry.
-    far:(hasLevels&&isFinite(live)&&atr>0)?Math.abs(entry-live)>2*atr:false,
+    far:(hasLevels&&Number.isFinite(live)&&atr>0)?Math.abs(entry-live)>2*atr:false,
     source:'ai', ai:ai,
     conf:isFinite(Number(ai.confidence))?Math.max(0,Math.min(100,Math.round(Number(ai.confidence)))):(base.conf||null)
   });
@@ -1526,9 +1539,23 @@ async function proRecommend(){
     }));
     const frames={};
     scans.forEach(function(r){ frames[r.tf]=r; });
-    const usable=want.filter(f=>frames[f]&&frames[f].candles);
+    const scanned=want.filter(f=>frames[f]&&frames[f].candles);
+    // The spot-vs-candles check is per frame: a frame whose last closed close is too far
+    // from the live quote is skipped on its own, never the whole scan.
+    const skipped=[];
+    const usable=scanned.filter(function(f){
+      if(symbol!=='XAUUSD') return true;
+      const gd=dataGuard(live,tickNow,frames[f].candles,f);
+      if(!gd.block) return true;
+      skipped.push({tf:f,why:gd.reason||gd.msg});
+      return false;
+    });
     if(!usable.length){
-      if(out) out.innerHTML='<p class="muted tiny">مش قادر أجيب شموع كفاية دلوقتي — جرّب تاني بعد لحظات.</p>';
+      const msg=skipped.length
+        ?('مفيش فريم بياناته متسقة مع السعر اللحظي — '+skipped.map(s=>s.tf+': '+s.why).join(' · ')+'.')
+        :'مش قادر أجيب شموع كفاية دلوقتي — جرّب تاني بعد لحظات.';
+      if(out) out.innerHTML='<p class="muted tiny">'+esc(msg)+'</p>';
+      if(skipped.length) err(msg);
       return;
     }
     // 3) One draft per frame, quoted on the broker basis so the levels match the price on
@@ -1550,19 +1577,10 @@ async function proRecommend(){
     try{ if(typeof SMC!=='undefined' && candles && candles.length>=30) PRO_SMC=SMC.analyze(candles); }catch(e){}
     if(candles && candles.length) draft.barT=candles[candles.length-1].t;
     draft.scan=usable.map(function(f){ const g=frames[f].gate;
-      return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ');
+      return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ')
+      +(skipped.length?(' · متخطّى: '+skipped.map(s=>s.tf+' ('+s.why+')').join(', ')):'');
     if(pick!==tf) draft.fallbackFrom=tf;
-    // Candles and the broker spot must describe the same market before the plan card
-    // is refreshed or anything is written to the journal.
-    if(symbol==='XAUUSD'){
-      const guard1=dataGuard(live,tickNow,candles,pick);
-      if(guard1.block){
-        dataBlockTrade(draft,guard1.msg);
-        renderTrade(draft);
-        err(guard1.msg);
-        return;
-      }
-    }
+    // The picked frame already passed the per-frame spot check above.
     // The plan card belongs to the frame the user picked. Only when the trade is built on
     // that same frame do we refresh its shared candles; an alternative frame is shown on
     // its own inside the trade card, never as if it were the selected frame's plan.
