@@ -113,7 +113,12 @@ function exportChat(){
 function switchFrameAndRegen(tf){
   const iv=proEl('proInterval'); if(iv){ iv.value=tf; }
   const prefs=proPrefs(); prefs.interval=tf; proSavePrefs(prefs);
-  proRecommend().catch(()=>{});
+  return proRecommend().catch(()=>{});
+}
+function switchModeAndRegen(m){
+  const md=proEl('proMode'); if(md){ md.value=m; }
+  const prefs=proPrefs(); prefs.mode=m; proSavePrefs(prefs);
+  return proRecommend().catch(()=>{});
 }
 function applySimpleMode(on){
   document.body.classList.toggle('simple', !!on);
@@ -495,7 +500,7 @@ function gateFromCandles(cs,symbol,tf,source,prof){
 /* «النمط» orders the frames instead of locking the trade to one of them: short-term
    stays on H4, swing leans on D1, and auto simply takes the best passing gate. */
 var MODE_LABEL={auto:'تلقائي',fast:'قصير المدى',swing:'سوينج',scalp:'سكالب تجريبي'};
-var MODE_FRAMES={auto:['D1','H4'],fast:['H4','H1'],swing:['D1','H4'],scalp:['M15','M30','H1']};
+var MODE_FRAMES={auto:['D1','H4'],fast:['H4','H1'],swing:['D1','H4'],scalp:['M15','M30']};
 function proMode(){ const v=proPrefs().mode||'auto'; return MODE_FRAMES[v]?v:'auto'; }
 // Stitch the long saved history with the live candles, scaling the live leg to the
 // history's price basis so the seam doesn't look like a fake gap.
@@ -1249,7 +1254,7 @@ function tradeDraft(candles, tf, bf, live, gate){
     far: (entry!=null && Number.isFinite(live) && atrB>0) ? (Math.abs(entry-live)>2*atrB) : false,
     gatePass:gate?!!gate.pass:null,hold:(gate&&gate.hold)||null,gateTrades:(gate&&gate.trades)||0};
   // A frame that fails its own backtest never carries an executable level.
-  if(gate && !gate.pass) return Object.assign({},base,{entry:null,kind:'none',stop:null,tp:null,lots:0});
+  if(gate && !gate.pass) return Object.assign({},base,{side:'WAIT',entry:null,kind:'none',stop:null,tp:null,lots:0});
   if(entry==null) return base;
   const stop=r2(entry-dir*P.sl*atrB), tp=r2(entry+dir*P.tp*atrB);
   const dist=r2(Math.abs(entry-stop));
@@ -1302,7 +1307,9 @@ function renderTradeSimple(t){
           ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
           : 'لا توجد إشارة دلوقتي — انتظر.'))+'</p>'+
       (t.dataBlock?'<button class="rec-gen-btn" onclick="runHealth()">افحص البيانات</button>':'')+
-      (!t.strictBlock&&!t.dataBlock&&t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
+      (!t.strictBlock&&!t.dataBlock&&t.gatePass===false?(t.modeUsed==='scalp'
+        ?'<button class="rec-gen-btn" onclick="switchModeAndRegen(&quot;auto&quot;)">جرّب الوضع التلقائي</button>'
+        :'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>'):'')+
       (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
       (t.strictBlock?'<p class="muted tiny">تقدر توقف الفلتر من «SMC صارم» في الشريط العلوي.</p>':'')+
       '</div>';
@@ -1361,7 +1368,7 @@ function renderTrade(t){
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     }else{
       rows.push(['الاتجاه','<b class="rec-dir '+(t.side==='WAIT'?'wait':t.long?'buy':'sell')+'">'+
-        esc(t.side==='WAIT'?'انتظار':t.side)+' (اتجاه فقط)</b>']);
+        esc(t.side==='WAIT'?'انتظار':t.side+' (اتجاه فقط)')+'</b>']);
       rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     }
@@ -1378,7 +1385,9 @@ function renderTrade(t){
          esc(t.aiReject||'الأرقام مش متسقة مع هندسة المخاطرة بتاعة الباكتيست')+'. مفيش صفقة مسجّلة.</div>'
        : t.gatePass===false
        ? '<div class="nosetup"><b>لا توجد فرصة على '+esc(t.tf)+'</b> — البوابة رفضت (PF '+esc(fmt(t.gate&&t.gate.pf))+'). '+
-         'الباكتيست أقل من PF '+esc(STRAT.minPF)+'. <button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button></div>'
+         'الباكتيست أقل من PF '+esc(STRAT.minPF)+'. '+(t.modeUsed==='scalp'
+           ? '<button onclick="switchModeAndRegen(\'auto\')">جرّب الوضع التلقائي</button>'
+           : '<button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button>')+'</div>'
        : '<p class="rec-note">مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.</p>';
      out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
        noSetup+(t.scan?(' · اتفحص: '+esc(t.scan)):'');
@@ -1524,7 +1533,12 @@ async function proRecommend(){
     //    old copy. The whole mode is fetched at once and every frame is judged by its own
     //    studied profile, so a refused frame can never borrow a passing one.
     const mode=proMode();
-    const want=[tf].concat(MODE_FRAMES[mode]||[]).filter((f,i,a)=>a.indexOf(f)===i);
+    // «سكالب» replaces the selected frame instead of extending it: a mode that says
+    // M15/M30 must never hand back an H4 trade. Every other mode scans the selected
+    // frame first and adds its own.
+    const onlyMode=(mode==='scalp');
+    const want=(onlyMode?(MODE_FRAMES[mode]||[]):[tf].concat(MODE_FRAMES[mode]||[]))
+      .filter((f,i,a)=>a.indexOf(f)===i);
     const scans=await Promise.all(want.map(function(f){
       const prev=LIVE_BARS[f];
       LIVE_BARS[f]={at:0,candles:(prev&&prev.candles)||null};
@@ -1575,7 +1589,7 @@ async function proRecommend(){
     draft.scan=usable.map(function(f){ const g=frames[f].gate;
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ')
       +(skipped.length?(' · متخطّى: '+skipped.map(s=>s.tf+' ('+s.why+')').join(', ')):'');
-    if(pick!==tf) draft.fallbackFrom=tf;
+    if(pick!==tf && !onlyMode) draft.fallbackFrom=tf;
     // The picked frame already passed the per-frame spot check above.
     // The plan card belongs to the frame the user picked. Only when the trade is built on
     // that same frame do we refresh its shared candles; an alternative frame is shown on
