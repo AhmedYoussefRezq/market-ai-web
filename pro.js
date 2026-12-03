@@ -1367,6 +1367,7 @@ function renderTradeSimple(t){
       '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
     '</div>'+
     (PRO_SMC?'<p class="simple-reason">سياق SMC (مش مُتحقق منه بعد): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
+    (t.frameConflict?'<p class="simple-reason">⚠️ رأي الـAI يعارض توافق '+t.frameConflict.against+' فريم مجتاز — راجع قبل التنفيذ.</p>':'')+
     '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
       (t.far
         ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
@@ -1458,6 +1459,10 @@ function renderTrade(t){
       rows.push(['تعديل الـAI',esc(fmt(ai.entry))+' / '+esc(fmt(ai.stop))+' → '+
         esc(Array.isArray(ai.targets)?ai.targets.map(fmt).join(' / '):fmt(ai.targets))]);
   }
+  if(t.frameConflict) rows.push(['تعارض الفريمات','<b class="rec-merge bad">⚠️ الـAI ('+
+    esc(t.frameConflict.side==='BUY'?'شراء':'بيع')+') ضد توافق '+esc(t.frameConflict.against)+
+    ' فريم مجتاز ('+esc(t.frameConflict.direction==='BUY'?'شراء':'بيع')+')</b> '+
+    '<i class="tiny">تحذير من التحليل، مش رفض تلقائي.</i>']);
   let actionBox='';
   if(t.entry!=null){
     const sideAr=t.side==='BUY'?'شراء':'بيع';
@@ -1620,6 +1625,13 @@ async function proRecommend(){
       const d=tradeDraft(cs,f,bfx,live,frames[f].gate);
       return d?Object.assign(d,{gate:frames[f].gate}):null;
     }).filter(Boolean);
+    const frameSummary=drafts.map(function(d){
+      return {frame:d.tf,profile:d.prof,label:d.label||null,bias:d.side,
+        entry:d.entry,stop:d.stop,target:d.tp,rsi:d.rsi,atr:d.atr,expected_hold:d.hold,
+        gate:{pass:!!d.gate.pass,pf:d.gate.pf,trades:d.gate.trades,dd:d.gate.max_dd,
+          recent_pf:(d.gate.recent&&d.gate.recent.pf)}};
+    });
+    const frameView=frameAgreementView(frameSummary);
     const byPf=function(a,b){ return (b.gate.pass?1:0)-(a.gate.pass?1:0)||b.gate.pf-a.gate.pf; };
     const draft=drafts.filter(d=>d.entry!=null).sort(byPf)[0]||drafts.slice().sort(byPf)[0];
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
@@ -1658,7 +1670,8 @@ async function proRecommend(){
     const models=proSortedModels();
     if(!models.length){ err('الصفقة اتحسبت من القواعد — اربط موديل AI عشان يراجعها كمان.'); return; }
     err('صفقة القواعد جاهزة على '+pick+' — الـAI ('+models[0].name+') بيراجع…');
-    aiReview(draft,{logged,logStart,pick,tf,symbol,live,candles,provider:models[0],token:++AI_REVIEW_TOKEN});
+    aiReview(draft,{logged,logStart,pick,tf,symbol,live,candles,provider:models[0],
+      frames:frameSummary,view:frameView,token:++AI_REVIEW_TOKEN});
   }catch(e){
     err('فشل توليد الصفقة: '+(e&&e.message||e));
     if(out) out.innerHTML='<p class="muted tiny">حصل خطأ وأنا بجيب السعر/الشموع — اضغط «توليد» تاني.</p>';
@@ -1667,10 +1680,38 @@ async function proRecommend(){
     if(btn) btn.disabled=false;
   }
 }
+/* The scan and the live journal are facts the model should reason about, not guess at.
+   Built once per run and shipped inside the AI context. */
+function frameAgreementView(frames){
+  const list=frames||[], passing=list.filter(f=>f.gate&&f.gate.pass);
+  const n=s=>passing.filter(f=>f.bias===s).length;
+  const buy=n('BUY'), sell=n('SELL');
+  return {passing:passing.length,total:list.length,buy:buy,sell:sell,wait:n('WAIT'),
+    direction:buy>sell?'BUY':(sell>buy?'SELL':'SPLIT'),
+    frames:list.map(f=>f.frame+':'+f.bias+(f.gate&&f.gate.pass?'':' (مرفوض)'))};
+}
+/* A model that lands against two or more frames which actually passed their gate is not
+   silently followed: the card says so. It is a warning, never an automatic veto. */
+function frameConflict(side, view){
+  if(!view||(side!=='BUY'&&side!=='SELL')) return null;
+  const agree=side==='BUY'?view.buy:view.sell, against=side==='BUY'?view.sell:view.buy;
+  if(against<2||against<=agree) return null;
+  return {side:side,against:against,agree:agree,passing:view.passing,direction:view.direction};
+}
+function journalTrackRecord(){
+  const done=journalLoad().filter(i=>i.r!=null&&i.status!=='expired');
+  if(!done.length) return {closed:0,note:'no closed journal trades yet'};
+  const wins=done.filter(i=>i.r>0).length;
+  const gw=done.filter(i=>i.r>0).reduce((a,i)=>a+(+i.r||0),0);
+  const gl=Math.abs(done.filter(i=>i.r<0).reduce((a,i)=>a+(+i.r||0),0));
+  return {closed:done.length,wins:wins,win_rate:Math.round(wins/done.length*100),
+    pf:gl?+(gw/gl).toFixed(2):null,net_r:+done.reduce((a,i)=>a+(+i.r||0),0).toFixed(2)};
+}
 /* The rules trade is already on screen before this runs. One background review may
    adjust it; a newer run or a frame change invalidates it through the token. */
 async function aiReview(draft, o){
-  const {logged,logStart,pick,tf,symbol,live,candles,provider,token}=o;
+  const {logged,logStart,pick,tf,symbol,live,candles,provider,frames,token}=o;
+  const view=o.view||frameAgreementView(frames||[]);
   const same=()=>token===AI_REVIEW_TOKEN
     && (proEl('proSymbol')?.value||'XAUUSD')===symbol
     && (proEl('proInterval')?.value||'H4')===tf;
@@ -1692,13 +1733,16 @@ async function aiReview(draft, o){
       frame:pick,profile:draft.prof,label:draft.label,avg_hold:draft.hold,
       minPF:STRAT.minPF,minTrades:STRAT.minTrades,
       note:pick!==tf?('فريم '+tf+' اللي المستخدم مختاره مش مجتاز البوابة، والصفقة محسوبة على '+pick+' المجتاز'):null};
+    ctx.frames=frames||[];
+    ctx.confluence=view;
+    ctx.track_record=journalTrackRecord();
     ctx.trade_draft=draft.entry==null
       ? {frame:pick,bias:draft.side,rsi:draft.rsi,atr:draft.atr,next_level:draft.nextLevel,note:'no valid entry level on the newest closed bar'}
       : {frame:pick,profile:draft.prof,setup:draft.label,expected_hold:draft.hold,
          side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,trades:draft.gate.trades}};
-    const q='السياق فيه trade_draft و ctx.smc (SMC/ICT: trend, BOS/CHoCH, order blocks, FVG, liquidity, premium/discount, kill zone). استخدم ctx.smc لتحديد bias/entry/stop/target. الأخبار (web_search) تؤثر على bias.  محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
+    const q='السياق فيه trade_draft و ctx.smc (SMC/ICT: trend, BOS/CHoCH, order blocks, FVG, liquidity, premium/discount, kill zone). استخدم ctx.smc لتحديد bias/entry/stop/target. الأخبار (web_search) تؤثر على bias.  محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. ctx.frames فيه كل فريم اتفحص بنفس البوابة (اتجاه + PF/صفقات/DD + RSI/ATR) وctx.confluence ملخص توافقهم وctx.track_record أداء السجل الحقيقي — راجعهم، ولو رأيك يعارض فريمين مجتازين أو أكتر لازم سبب رقمي من الأخبار أو SMC في conditions. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
     // One review call only: the rules card is already on screen, so a second or third
@@ -1720,6 +1764,7 @@ async function aiReview(draft, o){
         final=Object.assign({},draft,{source:'rules',ai:ai,
           aiNoLevels:true,aiSide:final.aiSide,aiReject:final.aiReject});
       final.ai=ai;
+      if(final.source==='ai' && final.entry!=null) final.frameConflict=frameConflict(final.side,view);
       final.smcAligned=smcAligned(final.side,PRO_SMC);
       if(strict && final.entry!=null && !final.smcAligned){
         const blockedSide=final.side;
@@ -1753,7 +1798,8 @@ async function aiReview(draft, o){
         err('الـAI ('+model+') اقترح '+(final.aiSide==='BUY'?'شراء':'بيع')+' لكن '+
           (final.aiReject||'مستوياته مش صالحة')+' — مفيش صفقة.');
       else
-        err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.');
+        err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.'+
+          (final.frameConflict?(' ⚠️ رأي الـAI ضد توافق '+final.frameConflict.against+' فريم مجتاز.'):''));
     }else{
       draft.source='rules';
       draft.smcAligned=smcAligned(draft.side,PRO_SMC);
