@@ -1094,6 +1094,96 @@ function journalExport(){
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='market-ai-journal.csv'; a.click(); URL.revokeObjectURL(a.href);
 }
+/* ---------- journal backup: a real file, because localStorage can be wiped ---------- */
+function journalBackup(){
+  const items=journalLoad();
+  if(!items.length){ err('السجل فاضي — مفيش حاجة تتصدّر.'); return; }
+  const payload={app:'market-ai-web',kind:'journal-backup',v:1,
+    exportedAt:new Date().toISOString(),count:items.length,items};
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,1)],{type:'application/json'}));
+  a.download='market-ai-journal-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';
+  a.click(); URL.revokeObjectURL(a.href);
+  err('اتصدّر '+items.length+' صفقة — احتفظ بالملف بره المتصفح.');
+}
+// Imported rows are rebuilt field by field: no prototype keys, no unknown fields, no
+// strings longer than the UI can render, and no row without real levels.
+function journalClean(x){
+  if(!x || typeof x!=='object' || Array.isArray(x)) return null;
+  const str=(v,n)=>typeof v==='string'?v.slice(0,n):null;
+  const num=(v)=>{ const n=Number(v); return isFinite(n)?n:null; };
+  const entry=num(x.entry);
+  const side=x.side==='BUY'?'BUY':x.side==='SELL'?'SELL':null;
+  const at=num(x.at);
+  if(entry==null||entry<=0||!side||at==null||at<=0) return null;
+  const stop=num(x.stop), tp=num(x.tp);
+  if(stop==null||stop<=0||tp==null||tp<=0) return null;
+  const o={id:str(x.id,80)||('j'+at+'-'+Math.random().toString(36).slice(2,7)),
+    at, symbol:str(x.symbol,20)||'XAUUSD', tf:str(x.tf,6)||'H4',
+    prof:str(x.prof,20), label:str(x.label,300)||'', kind:str(x.kind,12)||'none',
+    side, entry, stop, tp, rr:num(x.rr), lots:num(x.lots), riskAt:num(x.riskAt),
+    gatePf:num(x.gatePf), gateTrades:num(x.gateTrades),
+    ai:str(x.ai,2000)||'', aiModel:str(x.aiModel,120)||'',
+    barT:num(x.barT), bf:num(x.bf), entered:!!x.entered,
+    status:['open','pending','win','loss','expired'].includes(x.status)?x.status:'pending',
+    smcAligned:!!x.smcAligned, smcTrend:str(x.smcTrend,40), smcZone:str(x.smcZone,40),
+    r:num(x.r), pnl:num(x.pnl), closedAt:num(x.closedAt), lastBarT:num(x.lastBarT),
+    enteredAt:num(x.enteredAt)};
+  if(o.rr==null) o.rr=2;
+  if(o.bf==null||!(o.bf>0)) o.bf=1;
+  if(o.barT==null) o.barT=0;
+  if(o.lastBarT==null) o.lastBarT=o.barT;
+  if(o.riskAt==null) o.riskAt=0;
+  return o;
+}
+function journalFingerprint(i){
+  return [i&&i.symbol||'XAUUSD', i&&i.tf||'', i&&i.side||'',
+    Number(i&&i.entry), Number(i&&i.stop), Number(i&&i.tp),
+    Math.floor((Number(i&&i.at)||0)/60000)].join('|');
+}
+// A closed/advanced copy beats an older one; the local copy wins ties so an old backup
+// can never roll the journal backwards.
+function journalBetter(a,b){
+  const rank=function(i){ return [i.r!=null?1:0, Number(i.lastBarT)||0, Number(i.closedAt)||0, Number(i.at)||0]; };
+  const x=rank(a), y=rank(b);
+  for(let k=0;k<x.length;k++) if(x[k]!==y[k]) return x[k]>y[k];
+  return false;
+}
+async function journalImportFile(input){
+  const f=input&&input.files&&input.files[0]; if(!f) return;
+  try{ input.value=''; }catch(e){}
+  if(f.size>2*1024*1024){ err('الملف كبير جداً ('+Math.round(f.size/1024)+'KB) — مش نسخة سجل.'); return; }
+  let data=null;
+  try{ data=JSON.parse(await f.text()); }catch(e){ err('الملف مش JSON صالح.'); return; }
+  const raw=Array.isArray(data)?data:(data&&Array.isArray(data.items)?data.items:null);
+  if(!raw){ err('الملف مش نسخة سجل من التطبيق.'); return; }
+  if(!raw.length){ err('الملف فيه صفر صفقات.'); return; }
+  const items=journalLoad(), atId={};
+  items.forEach(function(i,k){ atId[String(i.id)]=k; });
+  const fps=new Set(items.map(journalFingerprint));
+  let added=0, updated=0, dup=0, bad=0;
+  raw.slice(0,5000).forEach(function(x){
+    const it=journalClean(x);
+    if(!it){ bad++; return; }
+    const k=atId[String(it.id)];
+    if(k!==undefined){
+      if(journalBetter(it,items[k])){ items[k]=it; updated++; }
+      else dup++;
+      return;
+    }
+    if(fps.has(journalFingerprint(it))){ dup++; return; }
+    atId[String(it.id)]=items.length;
+    fps.add(journalFingerprint(it));
+    items.push(it); added++;
+  });
+  if(!added&&!updated){ err(dup?('مفيش جديد — '+dup+' صفقة موجودة بالفعل.'):'مفيش صفقات صالحة في الملف.'); return; }
+  items.sort(function(a,b){ return b.at-a.at; });
+  const overflow=Math.max(0,items.length-JOURNAL_MAX);
+  journalSave(items); journalRender();
+  err('استيراد: +'+added+' جديدة'+(updated?(' · '+updated+' اتحدّثت'):'')+
+    (dup?(' · '+dup+' مكررة اتخطّت'):'')+(bad?(' · '+bad+' غير صالحة'):'')+
+    (overflow?(' · أقدم '+overflow+' خارج سعة '+JOURNAL_MAX):'')+'.');
+}
 function journalClear(){
   if(!confirm('مسح كل التوصيات المسجّلة؟')) return;
   journalSave([]); journalRender();

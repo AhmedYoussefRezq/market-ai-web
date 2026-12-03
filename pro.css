@@ -186,8 +186,8 @@ body.simple .toolbar label:nth-child(3){display:none}
 .jbadge.loss{color:var(--red);background:var(--red-soft)}
 .jbadge.open,.jbadge.pending{color:var(--accent);background:var(--accent-soft)}
 .jbadge.expired{color:var(--muted);background:var(--panel3)}
-.jfoot{display:flex;gap:6px;margin-top:9px}
-.jfoot .mini-btn{flex:1;background:var(--panel3);color:var(--muted);border:1px solid var(--line)}
+.jfoot{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+.jfoot .mini-btn{flex:1 1 auto;white-space:nowrap;background:var(--panel3);color:var(--muted);border:1px solid var(--line)}
 .jfoot .mini-btn:hover{color:var(--accent);border-color:var(--line2)}
 /* system health check */
 .panel-health summary{list-style:none;cursor:pointer}
