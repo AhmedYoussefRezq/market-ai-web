@@ -62,6 +62,27 @@
       overRisk:bal>0&&rp>0&&riskPct>wantPct+0.02};
   }
 
+  // A backtest PF is gross: it pays no spread and no commission, while every journal trade
+  // does. Comparing the two numbers without this makes a healthy frame look broken. Spread
+  // is charged in R against the stop distance (a tight stop costs more R), commission
+  // against the money risked.
+  function netPf(trades, cfg, opts){
+    const c=cfg||{}, o=opts||{}, spread=+c.spread||0, commission=+c.commission||0;
+    const riskUsd=+o.riskUsd||0;
+    const vals=(trades||[]).map(function(t){
+      const d=Math.abs((+t.entry||0)-(+t.sl||0));
+      const cR=(d>0?spread/d:0)+(riskUsd>0?commission/riskUsd:0);
+      return +((+t.r||0)-Math.min(1,cR)).toFixed(3);
+    });
+    const n=vals.length;
+    const w=vals.filter(function(v){ return v>0; });
+    const gw=w.reduce(function(a,v){ return a+v; },0);
+    const gl=Math.abs(vals.filter(function(v){ return v<0; }).reduce(function(a,v){ return a+v; },0));
+    return {n:n, wins:w.length, rate:n?Math.round(w.length/n*100):0,
+      pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0),
+      net:+vals.reduce(function(a,v){ return a+v; },0).toFixed(3)};
+  }
+
   // The gate judges the backtest; the journal records what actually happened. When the last
   // N closed trades on a frame fall far behind the gate that approved it, say so.
   function frameDrift(items, tf, cfg, opts){
@@ -71,12 +92,16 @@
     const part=closed.slice(0,win);
     if(!part.length) return null;
     const g=group(part,cfg);
-    const gates=part.map(i=>+i.gatePf).filter(v=>isFinite(v)&&v>0);
-    const gatePf=gates.length?+(gates.reduce((a,v)=>a+v,0)/gates.length).toFixed(2):null;
+    // The record's PF is already after costs, so the gate it is measured against must be
+    // too. A row logged before the net gate existed has no comparable number: rather than
+    // compare net against gross, that row is left out (and counted, so it can be said).
+    const netGates=part.map(i=>+i.gatePfNet).filter(v=>isFinite(v)&&v>0);
+    const gatePf=netGates.length?+(netGates.reduce((a,v)=>a+v,0)/netGates.length).toFixed(2):null;
     const pf=isFinite(g.pf)?+g.pf.toFixed(2):g.pf;
     const ratio=(gatePf&&isFinite(pf))?+(pf/gatePf).toFixed(2):null;
     const level=(!gatePf||g.n<minN)?'sample':(ratio<0.7?'warn':(ratio<0.9?'watch':'ok'));
     return {tf:tf,n:g.n,wins:g.wins,rate:g.rate,pf:pf,gatePf:gatePf,ratio:ratio,level:level,
+      gateN:netGates.length, gateMissing:part.length-netGates.length,
       window:win,minTrades:minN};
   }
 
@@ -161,7 +186,7 @@
     if(t.driftBlock){
       const d=t.drift||{}, rows=[{label:'انحراف الأداء', value:'مرفوضة — الفريم تحت بوابته', tone:'bad'}];
       if(d.n) rows.push({label:'أرقام الفريم',
-        value:'آخر '+d.n+' صفقة · PF '+num(d.pf)+' مقابل بوابة '+num(d.gatePf)+' ('+Math.round((d.ratio||0)*100)+'%)'});
+        value:'آخر '+d.n+' صفقة · PF صافي '+num(d.pf)+' مقابل بوابة صافية '+num(d.gatePf)+' ('+Math.round((d.ratio||0)*100)+'%)'});
       if(t.driftSkipped && t.driftSkipped.length){
         rows.push({label:'فريمات متوقفة',
           value:t.driftSkipped.map(function(x){ return (x && x.tf) ? x.tf : String(x); }).join(', ')});
@@ -301,5 +326,5 @@
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
-    refusal, confBands, confVerdict};
+    refusal, confBands, confVerdict, netPf};
 });

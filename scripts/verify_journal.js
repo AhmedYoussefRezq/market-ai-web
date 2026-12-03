@@ -201,7 +201,7 @@ const C = { spread: 0.3, commission: 0 };
 /* ---------- 8) live vs gate drift ---------- */
 {
   const zero = { spread: 0, commission: 0 };
-  const t = (id, tf, r, gatePf, closedAt) => ({ id, tf, r, gatePf, closedAt: closedAt || 1,
+  const t = (id, tf, r, gatePf, closedAt) => ({ id, tf, r, gatePf, gatePfNet: gatePf, closedAt: closedAt || 1,
     status: r > 0 ? 'win' : (r < 0 ? 'loss' : 'expired'), lots: 0.01, riskAt: 10 });
 
   const none = JL.frameDrift([], 'D1', zero, {});
@@ -283,7 +283,7 @@ const C = { spread: 0.3, commission: 0 };
   const drift = JL.refusal(Object.assign({}, base, { driftBlock: true, driftMsg: 'PF أقل من البوابة',
     drift: { n: 12, pf: 0.64, gatePf: 2.18, ratio: 0.29, level: 'warn' }, driftSkipped: ['D1', 'H4'] }));
   eq('drift refusal is its own kind', drift.kind, 'drift');
-  ok('drift rows keep the numbers', drift.rows[1].value.indexOf('PF 0.64 مقابل بوابة 2.18') > 0, drift.rows[1].value);
+  ok('drift rows keep the numbers, net of costs', drift.rows[1].value.indexOf('PF صافي 0.64 مقابل بوابة صافية 2.18') > 0, drift.rows[1].value);
   eq('drift rows list skipped frames as strings', drift.rows[2].value, 'D1, H4');
   ok('drift hint names the switch', drift.hint.indexOf('منع الصفقة على فريم منحرف') > 0, drift.hint);
   eq('drift refusal offers no buttons', drift.actions.length, 0);
@@ -378,6 +378,62 @@ const C = { spread: 0.3, commission: 0 };
   // Costs apply to the band maths, like every other journal number.
   const costed = JL.confBands([mk(80, 1, { lots: 0.01, riskAt: 10 })], { spread: 30 }, { minTrade: 1 });
   ok('band averages are net of costs', costed[2].avg < 1, String(costed[2].avg));
+}
+
+/* ---------- 13) the gate is netted before it is compared ---------- */
+{
+  const t = (r, entry, sl) => ({ r: r, entry: entry, sl: sl });
+  // 2R win and 1R loss: gross PF is 2.00
+  const raw = [t(2, 100, 90), t(-1, 100, 90)];
+  eq('without costs the net PF is the gross one', JL.netPf(raw, {}).pf, 2);
+  eq('net PF keeps the trade count', JL.netPf(raw, {}).n, 2);
+
+  // Spread 1$ on a 10$ stop = 0.1R per trade: 1.9 win vs 1.1 loss.
+  const withSpread = JL.netPf(raw, { spread: 1 });
+  eq('a spread lowers the win and deepens the loss', withSpread.pf, +(1.9 / 1.1).toFixed(2));
+  ok('the spread is charged on the stop distance', Math.abs(withSpread.net - 0.8) < 0.001, String(withSpread.net));
+
+  // Same spread, tighter stop: same trade, more R paid.
+  const tight = JL.netPf([t(2, 100, 95), t(-1, 100, 95)], { spread: 1 });
+  ok('a tighter stop costs more R for the same spread', tight.net < withSpread.net, tight.net + ' vs ' + withSpread.net);
+
+  // Commission needs the money risked, and says so by not inventing it.
+  const noRisk = JL.netPf([t(2, 100, 90)], { commission: 5 });
+  eq('commission without a risk size is ignored', noRisk.pf, Infinity);
+  const withCommission = JL.netPf([t(2, 100, 90), t(-1, 100, 90)], { commission: 5 }, { riskUsd: 100 });
+  eq('commission is charged against the money risked', withCommission.net, 0.9);
+  eq('and it moves the profit factor the same way', withCommission.pf, +(1.95 / 1.05).toFixed(2));
+
+  const capped = JL.netPf([t(2, 100, 99)], { spread: 50 });
+  ok('a cost bigger than the trade is capped at 1R', Math.abs(capped.net - 1) < 0.001, String(capped.net));
+
+  eq('an empty backtest has no profit factor', JL.netPf([], {}).pf, 0);
+  eq('an empty backtest is zero trades', JL.netPf([], {}).n, 0);
+
+  // The drift check itself, on a record whose gate is only good before costs.
+  const row = (i, r, gross, net) => ({ id: 'd' + i, tf: 'D1', status: r > 0 ? 'win' : 'loss', r: r,
+    closedAt: i, at: i, gatePf: gross, gatePfNet: net, lots: 0.01, riskAt: 10 });
+  const record = [];
+  for (let i = 0; i < 7; i++) record.push(row(i, 2, 3.0, 1.5));
+  for (let i = 0; i < 10; i++) record.push(row(100 + i, -1, 3.0, 1.5));
+
+  const d = JL.frameDrift(record, 'D1', {}, { window: 20, minTrades: 10 });
+  eq('the record PF is net', d.pf, 1.4);
+  eq('the gate PF used for the ratio is the net one', d.gatePf, 1.5);
+  eq('comparing net to net calls a healthy frame healthy', d.level, 'ok');
+  eq('the gross number would have flagged it', +(1.4 / 3.0).toFixed(2) < 0.7, true);
+
+  // A genuinely bad record is still caught.
+  const bad = record.map(x => Object.assign({}, x, { gatePfNet: 4.0 }));
+  eq('a frame far behind its net gate is still a warning', JL.frameDrift(bad, 'D1', {}, { minTrades: 10 }).level, 'warn');
+
+  // Rows logged before the net gate existed are not compared against gross.
+  const legacy = record.map(x => Object.assign({}, x, { gatePfNet: null }));
+  const leg = JL.frameDrift(legacy, 'D1', {}, { minTrades: 10 });
+  eq('a record without a net gate has no ratio', leg.gatePf, null);
+  eq('a record without a net gate is a sample, not a verdict', leg.level, 'sample');
+  eq('the missing rows are counted', leg.gateMissing, 17);
+  eq('the rows that did carry a net gate are counted', leg.gateN, 0);
 }
 
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');

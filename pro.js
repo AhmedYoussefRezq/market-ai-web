@@ -492,8 +492,11 @@ function gateFromCandles(cs,symbol,tf,source,prof){
   const bars=sessionBars(cs), atr=atrFor(cs);
   const g=gateVerdict(bars,atr,key,{tf});
   const trades=backtest(bars,atr,key), stats=stratStats(trades);
+  // The same trades priced with the journal's costs, so the drift check compares like with like.
+  const pp=planPrefs(), net=JL.netPf(trades,costCfg(),{riskUsd:(+pp.bal*+pp.risk/100)||0});
   return {symbol,tf,prof:key,label:P.label||null,
-    pass:g.pass, trades:stats.trades,pf:stats.profit_factor,win_rate:stats.win_rate,max_dd:stats.max_dd,
+    pass:g.pass, trades:stats.trades,pf:stats.profit_factor,pfNet:net.pf,pfNetTrades:net.n,
+    win_rate:stats.win_rate,max_dd:stats.max_dd,
     total_r:stats.total_r,avg_bars:stats.avg_bars,hold:holdLabel(stats.avg_bars,tf),sl:P.sl,tp:P.tp,
     minTrades:g.minTrades,minPF:g.minPF,maxDD:g.maxDD,dd:g.dd,recent:g.recent,
     bars:bars.length,full:cs.length,dropped:cs.length-bars.length,source:source||null,at:new Date().toISOString()};
@@ -691,7 +694,7 @@ function driftBlockTrade(t, skipped){
   t.driftBlock=true;
   t.driftSkipped=skipped||[];
   const d=t.drift||{};
-  t.driftMsg='آخر '+fmt(d.n)+' صفقة على '+t.tf+' PF '+fmt(d.pf)+' مقابل بوابة '+fmt(d.gatePf)+
+  t.driftMsg='آخر '+fmt(d.n)+' صفقة على '+t.tf+' PF صافي '+fmt(d.pf)+' مقابل بوابة صافية '+fmt(d.gatePf)+
     ' ('+Math.round((d.ratio||0)*100)+'%) — الأداء الحقيقي أقل بكتير من الباكتيست.';
   t.side='WAIT'; t.entry=null; t.stop=null; t.tp=null; t.kind='none'; t.ready=false;
   return t;
@@ -1069,7 +1072,8 @@ function journalAdd(d){
   const smc=PRO_SMC||null;
   const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
     kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,riskPct:d.riskPct,wantPct:d.wantPct,
-    gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',source:d.source||'rules',frameConflict:0,barT,
+    gatePf:d.gate.pf,gatePfNet:isFinite(+d.gate.pfNet)?+d.gate.pfNet:null,
+    gateTrades:d.gate.trades,ai:'',aiModel:'',source:d.source||'rules',frameConflict:0,barT,
     conf:isFinite(+d.conf)?+d.conf:null,confSrc:d.confSrc||'rules',
     bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
     smcAligned:smcAligned(d.side,smc),smcTrend:smc?smc.trend:null,smcZone:smc&&(smc.premiumDiscount?smc.premiumDiscount.currentZone:null),
@@ -1156,14 +1160,18 @@ function journalRender(){
   const openPct=JL.openRisk(items), capPct=planCap();
   const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
   // Live vs backtest, per frame: the gate cannot keep approving a frame the journal says loses.
-  const drifts=JL.driftByFrame(items,cost,{window:20,minTrades:10}).filter(d=>d.n>=5&&d.gatePf);
+  const drifts=JL.driftByFrame(items,cost,{window:20,minTrades:10}).filter(d=>d.n>=5);
   const driftHtml=drifts.length
     ? ('<div class="jcmp"><b>انحراف الأداء الحقيقي عن البوابة (آخر 20 صفقة لكل فريم)</b>'+
        drifts.map(d=>'<div class="jcmp-row'+(d.level==='warn'?' warn':'')+'"><span>'+esc(d.tf+' · '+d.n+' صفقة')+
-         '</span><span>'+esc('PF '+fmt(d.pf)+' مقابل '+fmt(d.gatePf)+' ('+Math.round((d.ratio||0)*100)+'%)')+'</span></div>').join('')+
+         '</span><span>'+esc(d.gatePf
+           ? ('PF صافي '+fmt(d.pf)+' مقابل بوابة صافية '+fmt(d.gatePf)+' ('+Math.round((d.ratio||0)*100)+'%)')
+           : ('PF صافي '+fmt(d.pf)+' · بوابة صافية: —'))+'</span></div>').join('')+
        (drifts.some(d=>d.level==='warn')
          ? '<span class="jcmp-note">⚠️ فريم تحت بوابته بكتير — البوابة بتقيس الباكتيست، والسجل بيقيس اللي حصل فعلًا.</span>'
-         : '<span class="jcmp-note">مفيش انحراف كبير لحد دلوقتي.</span>')+'</div>')
+         : (drifts.some(d=>d.gatePf)
+            ? '<span class="jcmp-note">مفيش انحراف كبير لحد دلوقتي.</span>'
+            : '<span class="jcmp-note">الصفقات دي قديمة ومفيهاش بوابة صافية — المقارنة بتبدأ من الصفقات الجديدة.</span>'))+'</div>')
     : '';
   // The confidence gauge on the card only means something if the closed trades agree.
   const cbands=JL.confBands(items,cost,{minTrade:8});
@@ -1225,8 +1233,8 @@ function journalRender(){
 function journalExport(){
   const items=journalLoad();
   if(!items.length){ err('السجل فاضي.'); return; }
-  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','conf','conf_src','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd'];
-  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.riskPct,i.gatePf,i.conf,i.confSrc||'',i.ai,
+  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','gate_pf_net','conf','conf_src','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd'];
+  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.riskPct,i.gatePf,i.gatePfNet,i.conf,i.confSrc||'',i.ai,
     i.source||'',i.frameConflict?1:0,i.status,i.r,tradeCostR(i),(i.r==null?'':+(i.r-tradeCostR(i)).toFixed(3)),i.pnl]);
   const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   downloadText('market-ai-journal.csv',csv,'text/csv');
@@ -1518,7 +1526,7 @@ function renderTrade(t){
   if(t.drift && (t.drift.level==='warn'||t.drift.level==='watch')){
     const d=t.drift;
     rows.push(['انحراف الأداء','<b class="rec-merge '+(d.level==='warn'?'bad':'part')+'">آخر '+esc(d.n)+
-      ' صفقة PF '+esc(fmt(d.pf))+' مقابل بوابة '+esc(fmt(d.gatePf))+' ('+esc(Math.round((d.ratio||0)*100))+'%)</b> '+
+      ' صفقة PF صافي '+esc(fmt(d.pf))+' مقابل بوابة صافية '+esc(fmt(d.gatePf))+' ('+esc(Math.round((d.ratio||0)*100))+'%)</b> '+
       (d.level==='warn'?'<i class="tiny">الفريم مش بيعمل زي الباكتيست — البوابة بتقيس الماضي، والسجل بيقيس اللي حصل.</i>'
         :'<i class="tiny">أقل شوية من البوابة — تحت المراقبة.</i>')]);
   }
@@ -1812,7 +1820,7 @@ async function proRecommend(){
     if(!models.length){ err('الصفقة اتحسبت من القواعد — اربط موديل AI عشان يراجعها كمان.'); return; }
     err('صفقة القواعد جاهزة على '+pick+' — الـAI ('+models[0].name+') بيراجع…'+
       (draft.drift&&draft.drift.level==='warn'
-        ? (' ⚠️ أداء '+pick+' الحقيقي أقل من البوابة: PF '+fmt(draft.drift.pf)+' مقابل '+fmt(draft.drift.gatePf)+'.')
+        ? (' ⚠️ أداء '+pick+' الحقيقي أقل من البوابة: PF صافي '+fmt(draft.drift.pf)+' مقابل بوابة صافية '+fmt(draft.drift.gatePf)+'.')
         : '')+
       ((function(){ const n=JL.driftSkipNote(draft.driftSkipped); return n?(' · اتخطّى '+n+' لانحرافه عن البوابة.'):''; })()));
     aiReview(draft,{logged,logStart,pick,tf,symbol,live,candles,provider:models[0],
