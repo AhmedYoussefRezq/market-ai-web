@@ -53,6 +53,7 @@
   <label>الموديل<select id="proModel"></select></label>
   <label class="switch"><input type="checkbox" id="proHarmony"><span class="track"></span><span>تناغم</span></label>
   <label class="switch"><input type="checkbox" id="proAuto" onchange="toggleAuto()"><span class="track"></span><span>تلقائي</span></label>
+  <label class="switch" title="بحث: صفقات H4/D1 المتوافقة مع اتجاه SMC كان لها PF أعلى (1.42→1.59 و1.37→1.69 و2.18→2.46) لكن عدد الصفقات يقلّ للنص."><input type="checkbox" id="proSmcStrict"><span class="track"></span><span>SMC صارم</span></label>
   <button class="session-chip s-open" id="sessionChip" onclick="toggleSessionAlarm()" title="منبه فتح/غلق السوق"><i class="dot"></i><span>…</span></button>
   <button class="icon-btn" id="ctxBtn" onclick="refreshContext()" title="تحديث البيانات"><svg class="ico"><use href="#i-refresh"/></svg></button>
 </div>
@@ -190,6 +191,6 @@
 <script src="history.js?v=1"></script>
 <script src="smc.js?v=3"></script>
 <script src="app.js?v=29"></script>
-<script src="pro.js?v=71"></script>
+<script src="pro.js?v=72"></script>
 </body>
 </html>

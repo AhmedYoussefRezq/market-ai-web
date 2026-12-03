@@ -62,7 +62,7 @@
     return map;
   }
 
-  function backtest(cs, atrMap, profile) {
+  function backtest(cs, atrMap, profile, filter) {
     const P = profileOf(profile);
     const n = cs.length, { emaF, emaS, rsiA, atrA } = stratSeries(cs, P);
     const atrAt = i => (atrMap ? atrMap.get(cs[i].t) : atrA[i]);
@@ -95,10 +95,10 @@
       if (!pos && rsiA[i - 1] !== null && rsiA[i] !== null && atr) {
         const up = rsiA[i - 1] <= 50 && rsiA[i] > 50, dn = rsiA[i - 1] >= 50 && rsiA[i] < 50;
         const next = cs[i + 1];
-        if (up && emaF[i] > emaS[i]) {
+        if (up && emaF[i] > emaS[i] && (!filter || filter(cs, i, 'BUY'))) {
           const entry = next.o + cost(next.o);
           pos = { side: 'BUY', i: i + 1, entry, sl: entry - P.sl * atr, tp: entry + P.tp * atr };
-        } else if (dn && emaF[i] < emaS[i]) {
+        } else if (dn && emaF[i] < emaS[i] && (!filter || filter(cs, i, 'SELL'))) {
           const entry = next.o - cost(next.o);
           pos = { side: 'SELL', i: i + 1, entry, sl: entry + P.sl * atr, tp: entry - P.tp * atr };
         }

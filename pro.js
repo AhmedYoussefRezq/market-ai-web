@@ -952,6 +952,21 @@ function smcAligned(side, smc){
   const hasSweep = Array.isArray(smc.liquidity&&smc.liquidity.sweeps) && smc.liquidity.sweeps.some(s=>(side==='BUY'?s.type==='low_sweep':s.type==='high_sweep'));
   return hasOB || hasFVG || hasSweep;
 }
+/* Strict SMC mode — the one variant that improved the studied rules on every gold
+   config (H4 fast PF 1.42→1.59, H4 swing 1.37→1.69, D1 swing 2.18→2.46, raw and
+   session bars identical). It is still research, so it stays a switch, off by default. */
+function strictSmcOn(){ const b=proEl('proSmcStrict'); return !!(b&&b.checked); }
+function strictSmcBlock(t, smc){
+  t.blockedSide=t.side; t.side='WAIT';
+  t.entry=null; t.stop=null; t.tp=null; t.kind='none'; t.ready=false;
+  t.strictBlock=true; t.smcAligned=false; t.smcTrend=smc?smc.trend:null;
+  return t;
+}
+function journalDrop(id){
+  if(!id) return;
+  const items=journalLoad().filter(i=>i.id!==id);
+  journalSave(items); journalRender();
+}
 function journalAdd(d){
   const sym=proEl('proSymbol')?.value||'XAUUSD';
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
@@ -1132,12 +1147,18 @@ function renderTradeSimple(t){
   const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
   const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
   if(t.entry==null){
+    const blockMsg=t.strictBlock
+      ? 'فلتر SMC الصارم: اتجاه '+(t.blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+esc(t.smcTrend||'—')+') — مفيش توصية.'
+      : null;
     out.innerHTML='<div class="simple-hero"><div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
-      '<p class="simple-sub">'+(t.gatePass===false
-        ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
-        : 'لا توجد إشارة دلوقتي — انتظر.')+'</p>'+
-      (t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
+      '<p class="simple-sub">'+(blockMsg
+        ? blockMsg
+        : (t.gatePass===false
+          ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
+          : 'لا توجد إشارة دلوقتي — انتظر.'))+'</p>'+
+      (!t.strictBlock&&t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
       (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
+      (t.strictBlock?'<p class="muted tiny">تقدر توقف الفلتر من «SMC صارم» في الشريط العلوي.</p>':'')+
       '</div>';
     return;
   }
@@ -1185,10 +1206,22 @@ function renderTrade(t){
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
     :'<b class="rec-merge bad">مرفوض ⛔ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'):'—']);
   if(t.entry==null){
-    rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side)+' (اتجاه فقط)</b>']);
-    rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
-    rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
-     const noSetup = t.gatePass===false
+    if(t.strictBlock){
+      rows.push(['فلتر SMC','<b class="rec-merge part">صارم — رفض الإشارة</b>']);
+      rows.push(['اتجاه القواعد','<b class="rec-dir '+(t.blockedSide==='BUY'?'buy':'sell')+'">'+esc(t.blockedSide==='BUY'?'شراء':'بيع')+'</b>']);
+      rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
+      rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
+    }else{
+      rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side)+' (اتجاه فقط)</b>']);
+      rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
+      rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
+    }
+     const noSetup = t.strictBlock
+       ? '<div class="nosetup"><b>فلتر SMC الصارم رفض الإشارة</b> — اتجاه القواعد ('+
+         esc(t.blockedSide==='BUY'?'شراء':'بيع')+') مش متوافق مع SMC ('+esc(t.smcTrend||'—')+').<br>'+
+         'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
+         'لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.</div>'
+       : t.gatePass===false
        ? '<div class="nosetup"><b>لا توجد فرصة على '+esc(t.tf)+'</b> — البوابة رفضت (PF '+esc(fmt(t.gate&&t.gate.pf))+'). '+
          'الباكتيست أقل من PF '+esc(STRAT.minPF)+'. <button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button></div>'
        : '<p class="rec-note">مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.</p>';
@@ -1362,6 +1395,15 @@ async function proRecommend(){
       GATE_CACHE={key:symbol+':'+tf,at:Date.now(),data:got.gate};
       renderGate(got.gate); renderRules(); renderPlan();
     }
+    const strict=strictSmcOn();
+    draft.smcAligned=smcAligned(draft.side,PRO_SMC);
+    if(strict && draft.entry!=null && !draft.smcAligned){
+      strictSmcBlock(draft,PRO_SMC);
+      renderTrade(draft);
+      err('فلتر SMC الصارم: '+(draft.blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+(draft.smcTrend||'—')+') — مفيش توصية.');
+      return;
+    }
+    const logStart=Date.now();
     const logged=journalAdd(draft);
     renderTrade(draft);
     // 4) Hand the numbers to the AI for review; it may only change them with a reason.
@@ -1405,6 +1447,15 @@ async function proRecommend(){
       final.source = (final===draft) ? 'rules' : 'ai';
       final.ai=ai;
       final.smcAligned=smcAligned(final.side,PRO_SMC);
+      if(strict && final.entry!=null && !final.smcAligned){
+        const blockedSide=final.side;
+        strictSmcBlock(final,PRO_SMC);
+        if(logged && logged.at>=logStart) journalDrop(logged.id);
+        proSaveRec(Object.assign({},ai,{bias:'WAIT',_trade:{entry:null,stop:null,tp:null,lots:0,tf:pick},source:'rules'}));
+        renderTrade(final);
+        err('فلتر SMC الصارم رفض صفقة الـAI: '+(blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+(final.smcTrend||'—')+').');
+        return;
+      }
       if(final.smcAligned && smcValidated() && isFinite(final.conf)) final.conf=Math.min(100,final.conf+10);
       ai._reject = (final.source==='ai') ? null : (checkAiLevels(ai,draft)||undefined);
       proSaveRec(Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source}));
@@ -1853,6 +1904,14 @@ function proInit(){
     harmony.addEventListener('change',()=>{
       const prefs=proPrefs(); prefs.harmony=harmony.checked; proSavePrefs(prefs);
       err(harmony.checked?'تناغم المزودين شغال — التحليل هيوزّع على كل المزودات المتاحة.':'تناغم المزودين متوقف.');
+    });
+  }
+  const strictBox=proEl('proSmcStrict');
+  if(strictBox){
+    strictBox.checked=!!proPrefs().smcStrict;
+    strictBox.addEventListener('change',()=>{
+      const prefs=proPrefs(); prefs.smcStrict=strictBox.checked; proSavePrefs(prefs);
+      err(strictBox.checked?'فلتر SMC الصارم شغال — التوصية بتظهر بس لما اتجاهها يتوافق مع SMC (صفقات أقل، PF أعلى في البحث).':'فلتر SMC الصارم متوقف.');
     });
   }
   const auto=proEl('proAuto'); if(auto){
