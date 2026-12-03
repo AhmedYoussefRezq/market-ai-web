@@ -1452,6 +1452,8 @@ function renderTradeSimple(t){
     '</div>'+
     (PRO_SMC?'<p class="simple-reason">سياق SMC (مش مُتحقق منه بعد): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
     (t.frameConflict?'<p class="simple-reason">⚠️ رأي الـAI يعارض توافق '+t.frameConflict.against+' فريم مجتاز — راجع قبل التنفيذ.</p>':'')+
+    (t.driftSkipped&&t.driftSkipped.length
+      ? '<p class="simple-reason">⚡ اتخطّى '+esc(JL.driftSkipNote(t.driftSkipped))+' لانحرافه — الصفقة على '+esc(t.tf)+'.</p>': '')+
     (t.drift&&(t.drift.level==='warn'||t.drift.level==='watch')
       ? '<p class="simple-reason">⚠️ أداء '+esc(t.tf)+' الحقيقي PF '+esc(fmt(t.drift.pf))+' مقابل بوابة '+esc(fmt(t.drift.gatePf))+
         ' — '+(t.drift.level==='warn'?'أقل بكتير من الباكتيست.':'أقل شوية من الباكتيست.')+'</p>': '')+
@@ -1484,6 +1486,9 @@ function renderTrade(t){
   const gate=t.gate||null;
   const rows=[];
   rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
+  const driftRow=JL.driftSkipRow(t.driftSkipped);
+  if(driftRow && !t.driftBlock) rows.push([driftRow.label,'<b class="rec-merge part">'+esc(driftRow.text)+'</b>']);
+  if(t.driftFrom) rows.push(['بدل الفريم','<b class="rec-merge part">'+esc(t.driftFrom)+' — انحرافه عن بوابته</b> <i class="tiny">مش رفض بوابة.</i>']);
    if(t.source) rows.push(['المصدر',t.source==='ai'?'<b class="rec-merge ok">توليد الـAI</b>':'<b class="rec-merge part">قواعد الباكتيست</b>']);
    if(t.smcAligned!==undefined) rows.push(['توافق SMC', t.smcAligned?'<b class="rec-merge ok">متطابق ✅</b>':'<b class="rec-merge part">غير متطابق ⚠️</b>']);
   if(t.drift && (t.drift.level==='warn'||t.drift.level==='watch')){
@@ -1760,6 +1765,9 @@ async function proRecommend(){
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
     draft.modeUsed=mode;
+    // Named before the frame row is built, so a drifted frame is never described as failing
+    // its gate.
+    if(driftOut.length) draft.driftSkipped=driftOut.map(d=>({tf:d.tf,n:d.drift.n,pf:d.drift.pf,gatePf:d.drift.gatePf,ratio:d.drift.ratio}));
     // SMC must come from the frame the trade is built on, and before journalAdd writes
     // the entry — otherwise the stored SMC alignment uses a stale/null structure.
     try{ if(typeof SMC!=='undefined' && candles && candles.length>=30) PRO_SMC=SMC.analyze(candles); }catch(e){}
@@ -1767,7 +1775,11 @@ async function proRecommend(){
     draft.scan=usable.map(function(f){ const g=frames[f].gate;
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ')
       +(skipped.length?(' · متخطّى: '+skipped.map(s=>s.tf+' ('+s.why+')').join(', ')):'');
-    if(pick!==tf && !onlyMode) draft.fallbackFrom=tf;
+    // A frame skipped for drift did pass its gate; saying "not passing the gate" would lie.
+    if(pick!==tf && !onlyMode){
+      if((draft.driftSkipped||[]).some(d=>d.tf===tf)) draft.driftFrom=tf;
+      else draft.fallbackFrom=tf;
+    }
     if(driftOn && JL.driftBlocks(draft.drift,true)){
       driftBlockTrade(draft, driftOut.map(d=>d.tf));
       REC_PIN=draft;
@@ -1775,7 +1787,6 @@ async function proRecommend(){
       err('الصفقة مرفوضة — '+draft.driftMsg+' تقدر توقف المنع من «منع الصفقة على فريم منحرف» في خطة الصفقة.');
       return;
     }
-    if(driftOut.length) draft.driftSkipped=driftOut.map(d=>d.tf);
     if(JL.riskBlocked(draft)){
       riskBlockTrade(draft);
       REC_PIN=draft;
@@ -1822,7 +1833,8 @@ async function proRecommend(){
     err('صفقة القواعد جاهزة على '+pick+' — الـAI ('+models[0].name+') بيراجع…'+
       (draft.drift&&draft.drift.level==='warn'
         ? (' ⚠️ أداء '+pick+' الحقيقي أقل من البوابة: PF '+fmt(draft.drift.pf)+' مقابل '+fmt(draft.drift.gatePf)+'.')
-        : ''));
+        : '')+
+      ((function(){ const n=JL.driftSkipNote(draft.driftSkipped); return n?(' · اتخطّى '+n+' لانحرافه عن البوابة.'):''; })()));
     aiReview(draft,{logged,logStart,pick,tf,symbol,live,candles,provider:models[0],
       frames:frameSummary,view:frameView,token:++AI_REVIEW_TOKEN});
   }catch(e){
@@ -1995,7 +2007,8 @@ async function aiReview(draft, o){
           (final.aiReject||'مستوياته مش صالحة')+' — مفيش صفقة.');
       else
         err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.'+
-          (final.frameConflict?(' ⚠️ رأي الـAI ضد توافق '+final.frameConflict.against+' فريم مجتاز.'):''));
+          (final.frameConflict?(' ⚠️ رأي الـAI ضد توافق '+final.frameConflict.against+' فريم مجتاز.'):'')+
+          (function(){ const n=JL.driftSkipNote(final.driftSkipped); return n?(' · اتخطّى '+n+' لانحرافه عن البوابة.'):''; })());
     }else{
       draft.source='rules';
       draft.smcAligned=smcAligned(draft.side,PRO_SMC);

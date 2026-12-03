@@ -244,6 +244,24 @@ const C = { spread: 0.3, commission: 0 };
   ok('a frame without a reading never blocks', JL.driftBlocks(null, true) === false);
 }
 
+/* ---------- 10) how a skipped frame is shown ---------- */
+{
+  const d1 = { tf: 'D1', n: 12, pf: 0.64, gatePf: 2.18, ratio: 0.29, level: 'warn' };
+  eq('the note names the frame and both numbers',
+    JL.driftSkipNote([d1]), 'D1 (PF 0.64 مقابل بوابة 2.18)');
+  eq('two skipped frames are both named',
+    JL.driftSkipNote([d1, { tf: 'H4', pf: 1.0, gatePf: 1.42 }]),
+    'D1 (PF 0.64 مقابل بوابة 2.18) · H4 (PF 1.00 مقابل بوابة 1.42)');
+  eq('a frame without numbers is still named', JL.driftSkipNote([{ tf: 'M30' }]), 'M30');
+  eq('nothing skipped means no note', JL.driftSkipNote([]), '');
+  eq('a null list means no note', JL.driftSkipNote(null), '');
+
+  const row = JL.driftSkipRow([d1]);
+  eq('the card row carries the label', row && row.label, 'فريم متخطّى');
+  ok('the card row explains the reason', row && row.text.indexOf('أقل من بوابته') > 0, row && row.text);
+  eq('no row when nothing was skipped', JL.driftSkipRow([]), null);
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

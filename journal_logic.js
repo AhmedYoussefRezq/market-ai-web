@@ -84,6 +84,21 @@
   // the user keeps that guard on.
   function driftBlocks(drift, on){ return !!on && !!drift && drift.level==='warn'; }
 
+  // A skipped frame is only honest if the card says which one and why.
+  function driftSkipNote(skipped){
+    const list=(skipped||[]).filter(function(s){ return s && s.tf; });
+    if(!list.length) return '';
+    return list.map(function(s){
+      const has=isFinite(+s.pf)&&isFinite(+s.gatePf);
+      return s.tf+(has?(' (PF '+(+s.pf).toFixed(2)+' مقابل بوابة '+(+s.gatePf).toFixed(2)+')'):'');
+    }).join(' · ');
+  }
+
+  function driftSkipRow(skipped){
+    const note=driftSkipNote(skipped);
+    return note?{label:'فريم متخطّى', text:note+' — أداؤه الحقيقي أقل من بوابته'}:null;
+  }
+
   function driftByFrame(items, cfg, opts){
     const tfs=[...new Set((items||[]).map(i=>i.tf))].filter(Boolean);
     return tfs.map(tf=>frameDrift(items,tf,cfg,opts)).filter(Boolean);
@@ -145,5 +160,5 @@
   }
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
-    openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks};
+    openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow};
 });
