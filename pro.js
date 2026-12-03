@@ -1083,6 +1083,9 @@ async function journalRefresh(){
   journalRender();
   if(changed) autoBackup();
 }
+function jsrcLabel(s){
+  return s==='ai_adjust'?'AI عدّل':s==='ai_accept'?'AI قبل':s==='ai'?'AI (قديم)':s==='rules'?'قواعد':String(s||'');
+}
 function jstatus(s){
   return {win:'ربح',loss:'خسارة',expired:'انتهت',pending:'معلّق',open:'مفتوحة'}[s]||s;
 }
@@ -1110,19 +1113,24 @@ function journalRender(){
       pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0)};
   };
   const pfS=function(v){ return v==null?'—':(isFinite(v)?v.toFixed(2):'∞'); };
-  const gAi=grp(done.filter(i=>i.source==='ai')),
+  const isAi=s=>s==='ai'||s==='ai_adjust'||s==='ai_accept';
+  const gAdj=grp(done.filter(i=>i.source==='ai_adjust')),
+    gAcc=grp(done.filter(i=>i.source==='ai_accept')),
+    gAiOld=grp(done.filter(i=>i.source==='ai')),
     gRules=grp(done.filter(i=>i.source==='rules')),
-    gOld=grp(done.filter(i=>i.source!=='ai'&&i.source!=='rules')),
-    gConf=grp(done.filter(i=>i.source==='ai'&&i.frameConflict)),
-    gClean=grp(done.filter(i=>i.source==='ai'&&!i.frameConflict));
+    gOld=grp(done.filter(i=>!isAi(i.source)&&i.source!=='rules')),
+    gConf=grp(done.filter(i=>isAi(i.source)&&i.frameConflict)),
+    gClean=grp(done.filter(i=>isAi(i.source)&&!i.frameConflict));
   const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
-  const cmp=(gAi.n||gRules.n||gConf.n)
+  const cmp=(gAdj.n||gAcc.n||gRules.n||gConf.n)
     ? ('<div class="jcmp"><b>مين الأفضل: مستويات الـAI مقابل القواعد</b>'+
-       jline('مستويات الـAI',gAi)+jline('مستويات القواعد',gRules)+jline('غير مسجّل (صفقات قديمة)',gOld)+
+       jline('AI عدّل/حدّد المستويات',gAdj)+jline('AI قبل مستويات القواعد كما هي',gAcc)+
+       jline('مفيش مراجعة (قواعد)',gRules)+jline('AI (قبل التصنيف)',gAiOld)+
+       jline('غير مسجّل (صفقات قديمة)',gOld)+
        '<b>الـAI وتوافق الفريمات</b>'+
        jline('AI متعارض مع الفريمات',gConf)+jline('AI متوافق',gClean)+
-       '<span class="jcmp-note">'+esc(Math.min(gAi.n,gRules.n)<10
-         ?'العيّنة صغيرة — الفرق بين المجموعتين مش دال قبل ~30 صفقة مغلقة في كل مجموعة.'
+       '<span class="jcmp-note">'+esc(Math.min(gAdj.n+gAcc.n,gRules.n)<10
+         ?'العيّنة صغيرة — الفرق بين المجموعات مش دال قبل ~30 صفقة مغلقة في كل مجموعة.'
          :'الفرق اللي يستاهل الثقة محتاج ~30 صفقة مغلقة في كل مجموعة، مش أقل.')+'</span></div>')
     : '';
   if(st) st.innerHTML=[['مغلقة',String(done.length)],
@@ -1150,7 +1158,7 @@ function journalRender(){
     const lv=(isFinite(i.entry)?fmt(i.entry):'—')+' / '+fmt(i.stop)+' / '+fmt(i.tp);
     return '<div class="jrow"><span class="jtime">'+esc(when)+'</span><span class="jlevels">'+
       esc(i.tf+' · '+i.side+' · '+lv)+(i.pnl!=null?(' · '+(i.pnl>0?'+':'')+fmt(i.pnl)+'$'):'')+
-      (i.source?(' · '+esc(i.source==='ai'?'AI':'قواعد')):'')+(i.frameConflict?' ⚠️ تعارض':'')+
+      (i.source?(' · '+esc(jsrcLabel(i.source))):'')+(i.frameConflict?' ⚠️ تعارض':'')+
       '</span><span class="jbadge '+cls+'">'+esc(jstatus(i.status))+(i.r!=null&&i.r!==0?' '+fmt(i.r)+'R':'')+'</span></div>';
   }).join('');
 }
@@ -1785,7 +1793,13 @@ async function aiReview(draft, o){
       ai._model=model; ai.symbol=symbol; ai.tf=pick;
       // AI is the generator now: build an executable trade from its levels, validated.
       let final=aiToTrade(ai,draft,live) || draft;
-      final.source = (final===draft) ? 'rules' : 'ai';
+      // An AI that echoes the rules' levels adds no numbers, only an opinion: keeping it in
+      // the same bucket as a real adjustment makes the journal overstate what the model did.
+      const kept = draft.entry!=null && final.entry!=null && final.side===draft.side
+        && Math.abs(final.entry-draft.entry)<0.005
+        && Math.abs(final.stop-draft.stop)<0.005
+        && Math.abs(final.tp-draft.tp)<0.005;
+      final.source = (final===draft) ? 'rules' : (kept?'ai_accept':'ai_adjust');
       // The model's numbers can be unusable while the rules' trade is still valid: the card
       // keeps the executable rules levels and states why the proposal was dropped.
       if(final.aiNoLevels && draft.entry!=null)
