@@ -478,6 +478,45 @@ const C = { spread: 0.3, commission: 0 };
   ok('group still nets the cost', Math.abs(withCost.net - 0.8) < 0.001, String(withCost.net));
 }
 
+/* ---------- 15) the gate on the half of history it never saw ---------- */
+{
+  const t = (time, r) => ({ t: time, r: r, entry: 2400, sl: 2390 });
+  const trades = [t(1, 2), t(2, -1), t(3, 2), t(4, -1), t(10, 2), t(11, -1), t(12, -1)];
+
+  eq('the second half starts at the cut', JL.oosTrades(trades, 10, true).map(x => x.t).join(','), '10,11,12');
+  eq('the first half ends before the cut', JL.oosTrades(trades, 10, false).map(x => x.t).join(','), '1,2,3,4');
+  eq('an empty list splits into nothing', JL.oosTrades([], 10, true).length, 0);
+
+  const ok1 = JL.oosVerdict({ isPf: 2.18, isN: 200, oosPf: 1.9, oosN: 120 }, {});
+  eq('a surviving out-of-sample edge is ok', ok1.level, 'ok');
+  ok('and says the number it survived with', ok1.note.indexOf('1.90') > 0, ok1.note);
+
+  const fail = JL.oosVerdict({ isPf: 2.18, isN: 200, oosPf: 0.84, oosN: 120 }, {});
+  eq('an out-of-sample PF under the floor fails', fail.level, 'fail');
+  ok('and says what the number means', fail.note.indexOf('مش دليل') > 0, fail.note);
+
+  const decay = JL.oosVerdict({ isPf: 2.18, isN: 200, oosPf: 1.25, oosN: 120 }, {});
+  eq('a collapse from the fitted window is decay, not ok', decay.level, 'decay');
+  ok('decay quotes both numbers', decay.note.indexOf('1.25') > 0 && decay.note.indexOf('2.18') > 0, decay.note);
+  ok('an ok verdict also quotes the fitted window', ok1.note.indexOf('2.18') > 0, ok1.note);
+
+  const thin = JL.oosVerdict({ isPf: 2.18, isN: 200, oosPf: 3.1, oosN: 6 }, {});
+  eq('a thin out-of-sample half is a sample, not a pass', thin.level, 'sample');
+  eq('the sample threshold is configurable', JL.oosVerdict({ isPf: 2, isN: 50, oosPf: 3, oosN: 6 }, { minTrades: 5 }).level, 'ok');
+
+  const floorHonoured = JL.oosVerdict({ isPf: 2.18, isN: 200, oosPf: 1.3, oosN: 120 }, { minPF: 1.5 });
+  eq('a stricter floor turns a pass into a fail', floorHonoured.level, 'fail');
+
+  const noTradesEarly = JL.oosVerdict({ isPf: NaN, isN: 0, oosPf: 1.9, oosN: 40 }, {});
+  eq('a missing in-sample PF still allows a verdict', noTradesEarly.level, 'ok');
+
+  // End to end on the same bars: the split must not double count a trade.
+  const early = JL.oosTrades(trades, 12, false), late = JL.oosTrades(trades, 12, true);
+  eq('every trade lands in exactly one half', early.length + late.length, trades.length);
+  eq('the halves are scored with the net cost model',
+    JL.netPf(late, { spread: 1 }, { riskUsd: 10 }).n, 1);
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

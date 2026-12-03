@@ -487,6 +487,8 @@ function holdLabel(bars,tf){
   return hours<36?(hours+' ساعة'):(Math.round(hours/24)+' يوم');
 }
 function planFor(cs,prof){ return (cs&&cs.length)?strategyPlan(sessionBars(cs),atrFor(cs),prof||'swing'):null; }
+// What each frame's gate scored on the half of its history it never saw, for the panel.
+var OOS={};
 function gateFromCandles(cs,symbol,tf,source,prof){
   const key=prof||profFor(tf), P=PROFILES[key]||STRAT;
   const bars=sessionBars(cs), atr=atrFor(cs);
@@ -494,8 +496,16 @@ function gateFromCandles(cs,symbol,tf,source,prof){
   const trades=backtest(bars,atr,key), stats=stratStats(trades);
   // The same trades priced with the journal's costs, so the drift check compares like with like.
   const gc=gateCost(), net=JL.netPf(trades,gc.cost,{riskUsd:gc.riskUsd});
+  // The gate is also scored on the half of the history it was not chosen on, so the promise
+  // it makes can be judged outside the window it was fitted to.
+  const cut=bars[Math.floor(bars.length/2)].t;
+  const early=JL.netPf(JL.oosTrades(trades,cut,false),gc.cost,{riskUsd:gc.riskUsd});
+  const late=JL.netPf(JL.oosTrades(trades,cut,true),gc.cost,{riskUsd:gc.riskUsd});
+  const oos=Object.assign({cut:cut,isPf:early.pf,isN:early.n,oosPf:late.pf,oosN:late.n},
+    JL.oosVerdict({isPf:early.pf,isN:early.n,oosPf:late.pf,oosN:late.n},{minTrades:20,minPF:STRAT.minPF}));
+  OOS[tf]=Object.assign({at:Date.now()},oos);
   return {symbol,tf,prof:key,label:P.label||null,
-    pass:g.pass, trades:stats.trades,pf:stats.profit_factor,pfNet:net.pf,pfNetTrades:net.n,
+    pass:g.pass, trades:stats.trades,pf:stats.profit_factor,pfNet:net.pf,pfNetTrades:net.n,oos:oos,
     win_rate:stats.win_rate,max_dd:stats.max_dd,
     total_r:stats.total_r,avg_bars:stats.avg_bars,hold:holdLabel(stats.avg_bars,tf),sl:P.sl,tp:P.tp,
     minTrades:g.minTrades,minPF:g.minPF,maxDD:g.maxDD,dd:g.dd,recent:g.recent,
@@ -1180,6 +1190,20 @@ function journalRender(){
             ? '<span class="jcmp-note">مفيش انحراف كبير لحد دلوقتي.</span>'
             : '<span class="jcmp-note">الصفقات دي قديمة ومفيهاش بوابة صافية — المقارنة بتبدأ من الصفقات الجديدة.</span>'))+'</div>')
     : '';
+  // The gate promise, judged on the half of the history it was never fitted to.
+  const oosList=Object.keys(OOS).map(k=>OOS[k].oosN!=null?{tf:k,o:OOS[k]}:null).filter(Boolean);
+  const OOS_MARK={ok:'✅',decay:'⚠️',fail:'⛔',sample:'·'};
+  const oosHtml=oosList.length
+    ? ('<div class="jcmp"><b>البوابة خارج العيّنة (النص التاني من التاريخ)</b>'+
+       oosList.map(x=>'<div class="jcmp-row'+(x.o.level==='fail'?' warn':'')+'"><span>'+esc(x.tf+' '+OOS_MARK[x.o.level])+
+         '</span><span>'+esc('داخل '+fmt(x.o.isPf)+' ('+x.o.isN+') · خارج '+fmt(x.o.oosPf)+' ('+x.o.oosN+')')+'</span></div>').join('')+
+       '<span class="jcmp-note">'+esc(oosList.filter(x=>x.o.level!=='ok'&&x.o.level!=='sample').length
+         ? oosList.filter(x=>x.o.level==='fail'||x.o.level==='decay').map(x=>x.tf+': '+x.o.note).join(' ')
+         : (oosList.some(x=>x.o.level==='ok')
+            ? 'الأداء متماسك خارج النص اللي البوابة اتظبطت عليه.'
+            : 'العيّنة خارج النص لسه صغيرة — الحكم مستني صفقات أكتر.'))+'</span></div>')
+    : ('<div class="jcmp"><b>البوابة خارج العيّنة (النص التاني من التاريخ)</b><span class="jcmp-note">'+
+       esc('لسه ماتحسبتش — أول «توليد» بيحسبه لكل فريم بيتفحص.')+'</span></div>');
   // The confidence gauge on the card only means something if the closed trades agree.
   const cbands=JL.confBands(items,cost,{minTrade:8});
   const cverd=JL.confVerdict(cbands,{minTrade:8});
@@ -1215,7 +1239,7 @@ function journalRender(){
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml+chtml;
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml+oosHtml+chtml;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }

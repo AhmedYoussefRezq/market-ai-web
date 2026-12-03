@@ -88,6 +88,32 @@
       overRisk:bal>0&&rp>0&&riskPct>wantPct+0.02};
   }
 
+  // A gate is measured on the history it was chosen on. Splitting that history by entry
+  // time and scoring the second half asks the only question that matters: does the edge
+  // survive on trades the strategy was never tuned to?
+  function oosTrades(trades, cutTime, after){
+    const cut=+cutTime||0;
+    return (trades||[]).filter(function(t){
+      if(!t) return false;
+      return after ? (+t.t>=cut) : (+t.t<cut);
+    });
+  }
+
+  function oosVerdict(m, opts){
+    const o=opts||{}, minN=o.minTrades||20, minPF=o.minPF==null?1.2:o.minPF;
+    const decay=o.decay==null?0.6:o.decay;
+    const num=function(v){ return (v==null||!isFinite(+v))?'—':(+v).toFixed(2); };
+    const src=m||{}, oosN=+src.oosN||0, isPf=+src.isPf;
+    if(oosN<minN) return {level:'sample', spread:null,
+      note:'النص اللي الاستراتيجية ماشفتهوش فيه '+oosN+' صفقة بس — محتاج '+minN+' قبل أي حكم.'};
+    if(!isFinite(+src.oosPf) || +src.oosPf<minPF) return {level:'fail', spread:null,
+      note:'خارج العيّنة PF '+num(src.oosPf)+' أقل من '+minPF+' — البوابة دي مش دليل على شغل حقيقي.'};
+    if(isFinite(isPf) && isPf>0 && +src.oosPf<isPf*decay) return {level:'decay', spread:null,
+      note:'خارج العيّنة PF '+num(src.oosPf)+' مقابل '+num(isPf)+' في النص الأول — تدهور واضح، خد الرقم التاني كتوقّع.'};
+    return {level:'ok', spread:null,
+      note:'خارج العيّنة PF '+num(src.oosPf)+' (داخل العيّنة '+num(isPf)+') — الأداء متماسك برة النافذة اللي اتظبط عليها.'};
+  }
+
   // A backtest PF is gross: it pays no spread and no commission, while every journal trade
   // does. Comparing the two numbers without this makes a healthy frame look broken. Spread
   // is charged in R against the stop distance (a tight stop costs more R), commission
@@ -343,5 +369,5 @@
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
-    refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf};
+    refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf, oosTrades, oosVerdict};
 });
