@@ -436,6 +436,48 @@ const C = { spread: 0.3, commission: 0 };
   eq('the rows that did carry a net gate are counted', leg.gateN, 0);
 }
 
+/* ---------- 14) one cost formula and one PF formula ---------- */
+{
+  // A live trade (entry/stop) and the same trade as a backtest row (no stop prices,
+  // distance only) must be charged identically.
+  const live = { entry: 2400, stop: 2390, lots: 0.01, riskAt: 10 };
+  const bt = { entry: 2400, sl: 2390, r: 2 };
+  const cfg = { spread: 2, commission: 3 };
+  const viaLive = JL.costR(live, cfg);
+  const viaBt = +(2 - JL.netPf([bt], cfg, { riskUsd: 10 }).net).toFixed(3);
+  eq('the journal and the backtest pay the same cost', viaBt, viaLive);
+  eq('stop distance agrees with the prices', JL.stopDistance(live), 10);
+  // When a row's prices and its money disagree, the money wins: that is what was risked.
+  eq('the money at risk decides when the two disagree', JL.stopDistance({ entry: 2400, stop: 2390, lots: 0.1, riskAt: 10 }), 1);
+
+  // A row without entry/stop still pays: the distance follows from size and money at risk.
+  const sized = { lots: 0.02, riskAt: 20 };
+  eq('a row without prices falls back to size and risk', JL.stopDistance(sized), 10);
+  eq('and is charged the same', JL.costR(sized, { spread: 2 }), 0.2);
+
+  eq('a row with no size and no prices pays nothing', JL.costR({}, { spread: 2 }), 0);
+  eq('no costs means no charge', JL.costR(live, {}), 0);
+  eq('commission without a risk size is not invented', JL.costInR({ commission: 5 }, { dist: 10 }), 0);
+
+  // pfOf is the single definition behind group and the netted backtest.
+  const vals = [2, -1, 2, -1, -1];
+  const direct = JL.pfOf(vals);
+  eq('pfOf counts every trade', direct.n, 5);
+  eq('pfOf counts the wins', direct.wins, 2);
+  eq('pfOf reports the profit factor', direct.pf, 1.33);
+  eq('pfOf reports net R', direct.net, 1);
+  eq('an empty list is not a division by zero', JL.pfOf([]).pf, 0);
+  eq('an unwinnable list has no profit factor', JL.pfOf([-1, -2]).pf, 0);
+
+  const row = (r) => ({ r: r, lots: 0.01, riskAt: 10, status: r > 0 ? 'win' : 'loss' });
+  const g = JL.group([row(2), row(-1), row(2), row(-1), row(-1)], {});
+  eq('group is pfOf over net R', [g.n, g.wins, g.pf, g.net], [direct.n, direct.wins, direct.pf, direct.net]);
+
+  // Costs still land in the same place for both paths.
+  const withCost = JL.group([row(2), row(-1)], { spread: 1 });
+  ok('group still nets the cost', Math.abs(withCost.net - 0.8) < 0.001, String(withCost.net));
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

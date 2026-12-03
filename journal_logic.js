@@ -19,13 +19,30 @@
     return kept ? 'ai_accept' : 'ai_adjust';
   }
 
-  // One round turn: spread on every ounce of the position plus a flat commission, in R.
-  // Capped at 1R so a bad setting can never invert a whole record.
+  // One round turn in R: the spread rides on the stop distance and the commission on the
+  // money risked. Capped at 1R so a bad setting can never invert a whole record. A live
+  // trade and a backtest trade are priced by this one function, from the inputs each has.
+  function costInR(cfg, spec){
+    const c=cfg||{}, s=spec||{}, spread=+c.spread||0, commission=+c.commission||0;
+    if(!(spread||commission)) return 0;
+    const dist=+s.dist||0, riskUsd=+s.riskUsd||0;
+    const cost=(dist>0?spread/dist:0)+(riskUsd>0?commission/riskUsd:0);
+    return cost?Math.min(1, +cost.toFixed(3)):0;
+  }
+
+  // The price distance a stop actually risks. The money at risk is what the app really put
+  // on the table (it sized the trade), so it wins when it is known; the entry/stop prices
+  // are the fallback for a row that has no size. Both give the same number for a trade the
+  // app produced.
+  function stopDistance(it){
+    const oz=Math.abs(+it.lots||0)*100, risk=+it.riskAt||0;
+    if(oz>0&&risk>0) return +(risk/oz).toFixed(6);
+    const d=Math.abs((+it.entry||0)-(+it.stop||0));
+    return d>0?+d.toFixed(6):0;
+  }
+
   function costR(it, cfg){
-    const c=cfg||{}, oz=Math.abs(+it.lots||0)*100, risk=+it.riskAt||0;
-    const spread=+c.spread||0, commission=+c.commission||0;
-    if(!risk || !(spread||commission)) return 0;
-    return Math.min(1, +((spread*oz+commission)/risk).toFixed(3));
+    return costInR(cfg,{dist:stopDistance(it), riskUsd:+it.riskAt||0});
   }
 
   // Money terms, which is not always the same as the price outcome.
@@ -35,15 +52,24 @@
     return {r:+r.toFixed(3), status:(r===0)?it.status:(r>0?'win':'loss')};
   }
 
+  // Wins, win rate, profit factor and net R from a list of R values. One definition, so
+  // the record, the confidence bands and the netted backtest cannot drift apart on what
+  // "PF" means.
+  function pfOf(vals){
+    const list=vals||[], n=list.length;
+    let wins=0, gw=0, gl=0, net=0;
+    list.forEach(function(v){
+      const r=(v==null?0:+v);
+      net+=r;
+      if(r>0){ wins++; gw+=r; } else if(r<0){ gl-=r; }
+    });
+    return {n:n, wins:wins, rate:n?Math.round(wins/n*100):0,
+      pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0), net:+net.toFixed(3)};
+  }
+
   // PF, win rate and net R for a group of closed trades, after costs.
   function group(list, cfg){
-    const items=list||[], vals=items.map(i=>netStatus(i,cfg).r);
-    const w=vals.filter(v=>v!=null&&v>0).length;
-    const gw=vals.filter(v=>v!=null&&v>0).reduce((a,v)=>a+v,0);
-    const gl=Math.abs(vals.filter(v=>v!=null&&v<0).reduce((a,v)=>a+v,0));
-    return {n:items.length,wins:w,rate:items.length?Math.round(w/items.length*100):0,
-      pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0),
-      net:+vals.reduce((a,v)=>a+(v||0),0).toFixed(3)};
+    return pfOf((list||[]).map(i=>netStatus(i,cfg).r));
   }
 
   // Position sizing and the risk verdict. The rules draft and the AI's answer both call
@@ -67,20 +93,11 @@
   // is charged in R against the stop distance (a tight stop costs more R), commission
   // against the money risked.
   function netPf(trades, cfg, opts){
-    const c=cfg||{}, o=opts||{}, spread=+c.spread||0, commission=+c.commission||0;
-    const riskUsd=+o.riskUsd||0;
-    const vals=(trades||[]).map(function(t){
-      const d=Math.abs((+t.entry||0)-(+t.sl||0));
-      const cR=(d>0?spread/d:0)+(riskUsd>0?commission/riskUsd:0);
-      return +((+t.r||0)-Math.min(1,cR)).toFixed(3);
-    });
-    const n=vals.length;
-    const w=vals.filter(function(v){ return v>0; });
-    const gw=w.reduce(function(a,v){ return a+v; },0);
-    const gl=Math.abs(vals.filter(function(v){ return v<0; }).reduce(function(a,v){ return a+v; },0));
-    return {n:n, wins:w.length, rate:n?Math.round(w.length/n*100):0,
-      pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0),
-      net:+vals.reduce(function(a,v){ return a+v; },0).toFixed(3)};
+    const riskUsd=+((opts||{}).riskUsd)||0;
+    return pfOf((trades||[]).map(function(t){
+      const dist=Math.abs((+t.entry||0)-(+t.sl||0));
+      return +((+t.r||0)-costInR(cfg,{dist:dist, riskUsd:riskUsd})).toFixed(3);
+    }));
   }
 
   // The gate judges the backtest; the journal records what actually happened. When the last
@@ -326,5 +343,5 @@
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
-    refusal, confBands, confVerdict, netPf};
+    refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf};
 });

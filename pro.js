@@ -493,7 +493,7 @@ function gateFromCandles(cs,symbol,tf,source,prof){
   const g=gateVerdict(bars,atr,key,{tf});
   const trades=backtest(bars,atr,key), stats=stratStats(trades);
   // The same trades priced with the journal's costs, so the drift check compares like with like.
-  const pp=planPrefs(), net=JL.netPf(trades,costCfg(),{riskUsd:(+pp.bal*+pp.risk/100)||0});
+  const gc=gateCost(), net=JL.netPf(trades,gc.cost,{riskUsd:gc.riskUsd});
   return {symbol,tf,prof:key,label:P.label||null,
     pass:g.pass, trades:stats.trades,pf:stats.profit_factor,pfNet:net.pf,pfNetTrades:net.n,
     win_rate:stats.win_rate,max_dd:stats.max_dd,
@@ -681,7 +681,9 @@ function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringi
    refresh must not paint over it — only pressing «توليد» (or switching frame/mode) does. */
 var REC_PIN=null;
 function planCap(){ const p=+planPrefs().openRisk; return p>0?p:5; }
-function driftFor(tf){ return JL.frameDrift(journalLoad(), tf, costCfg(), {window:20,minTrades:10}); }
+// The drift window is one setting, shared by the guard and the panel that explains it.
+const DRIFT_OPTS={window:20,minTrades:10};
+function driftFor(tf){ return JL.frameDrift(journalLoad(), tf, costCfg(), DRIFT_OPTS); }
 function driftBlockOn(){ return planPrefs().driftBlock!==false; }
 function saveDriftBlock(on){
   const p=planPrefs(); p.driftBlock=!!on; savePlanPrefs(p);
@@ -1117,6 +1119,11 @@ function costCfg(){
 // One round turn per trade: spread on every ounce of the position plus a flat commission,
 // expressed in R so it can be taken off the result of each closed trade.
 function tradeCostR(it){ return JL.costR(it,costCfg()); }
+// One trade's money at risk, so the backtest and the journal pay commission the same way.
+function gateCost(){
+  const p=planPrefs();
+  return {cost:costCfg(), riskUsd:(+p.bal*+p.risk/100)||0};
+}
 function setCosts(){
   const s=proEl('costSpread'), k=proEl('costCommission');
   const v={spread:Math.max(0,+((s&&s.value)||0)),commission:Math.max(0,+((k&&k.value)||0))};
@@ -1160,7 +1167,7 @@ function journalRender(){
   const openPct=JL.openRisk(items), capPct=planCap();
   const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
   // Live vs backtest, per frame: the gate cannot keep approving a frame the journal says loses.
-  const drifts=JL.driftByFrame(items,cost,{window:20,minTrades:10}).filter(d=>d.n>=5);
+  const drifts=JL.driftByFrame(items,cost,DRIFT_OPTS).filter(d=>d.n>=5);
   const driftHtml=drifts.length
     ? ('<div class="jcmp"><b>انحراف الأداء الحقيقي عن البوابة (آخر 20 صفقة لكل فريم)</b>'+
        drifts.map(d=>'<div class="jcmp-row'+(d.level==='warn'?' warn':'')+'"><span>'+esc(d.tf+' · '+d.n+' صفقة')+
