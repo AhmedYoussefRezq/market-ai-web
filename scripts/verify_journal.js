@@ -141,6 +141,48 @@ const C = { spread: 0.3, commission: 0 };
   eq('empty group', JL.group([], zero), { n: 0, wins: 0, rate: 0, pf: 0, net: 0 });
 }
 
+/* ---------- 6) the risk veto: a setup the plan cannot afford ---------- */
+{
+  const small = JL.riskPlan(138.87, { bal: 1000, risk: 1 });
+  eq('small account: the floor lot is used', small.lots, 0.01);
+  eq('small account: the real risk is stated', small.riskPct, 13.89);
+  eq('small account: balance that would fit', small.needBal, 13887);
+  ok('small account is refused', small.overRisk === true);
+
+  const big = JL.riskPlan(138.87, { bal: 50000, risk: 1 });
+  eq('big account: lot size', big.lots, 0.03);
+  eq('big account: the real risk is stated', big.riskPct, 0.83);
+  ok('big account is allowed', big.overRisk === false);
+
+  const tiny = JL.riskPlan(50, { bal: 300, risk: 1 });
+  eq('a 300$ account cannot take a 50$ stop', [tiny.lots, tiny.riskPct], [0.01, 16.67]);
+  ok('that setup is refused', tiny.overRisk === true);
+
+  ok('no balance cannot be judged', JL.riskPlan(100, { bal: 0, risk: 1 }).overRisk === false);
+  ok('no risk percent cannot be judged', JL.riskPlan(100, { bal: 1000, risk: 0 }).overRisk === false);
+  eq('no distance means no risk', [JL.riskPlan(0, { bal: 1000, risk: 1 }).riskAt,
+    JL.riskPlan(0, { bal: 1000, risk: 1 }).overRisk], [0, false]);
+
+  ok('exactly at the 0.02 tolerance is allowed',
+    JL.riskPlan(10.2, { bal: 1000, risk: 1 }).overRisk === false);
+  ok('just past the tolerance is refused',
+    JL.riskPlan(10.3, { bal: 1000, risk: 1 }).overRisk === true);
+}
+{
+  ok('a priced setup over the plan is blocked', JL.riskBlocked({ entry: 100, overRisk: true }) === true);
+  ok('a fitting setup is not blocked', JL.riskBlocked({ entry: 100, overRisk: false }) === false);
+  ok('a setup without levels is not "blocked", it has nothing to take',
+    JL.riskBlocked({ entry: null, overRisk: true }) === false);
+
+  const risky = { tf: 'D1', entry: 100, overRisk: true };
+  const fits = { tf: 'H4', entry: 200, overRisk: false };
+  eq('the frame that fits wins over the better one that does not',
+    JL.chooseTrade([risky, fits]).tf, 'H4');
+  eq('when nothing fits the best one is returned so the card can explain',
+    JL.chooseTrade([risky, Object.assign({}, risky, { tf: 'M30' })]).tf, 'D1');
+  eq('an empty scan has no trade', JL.chooseTrade([]), null);
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

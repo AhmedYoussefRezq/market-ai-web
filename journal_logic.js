@@ -1,6 +1,7 @@
-/* Pure journal logic — no DOM, no storage.
+/* Pure logic — no DOM, no storage.
    pro.js calls it in the browser; scripts/verify_journal.js calls it from node, so the
-   measurement the app is judged by can be tested instead of trusted. */
+   measurement the app is judged by (and the risk veto that guards it) can be tested
+   instead of trusted. */
 (function(root, factory){
   if(typeof module==='object' && module.exports) module.exports=factory();
   else root.JL=factory();
@@ -45,6 +46,32 @@
       net:+vals.reduce((a,v)=>a+(v||0),0).toFixed(3)};
   }
 
+  // Position sizing and the risk verdict. The rules draft and the AI's answer both call
+  // this, so "the smallest lot risks more than the plan" is one calculation, not two.
+  function riskPlan(dist, prefs, opts){
+    const o=opts||{}, minLot=o.minLot||0.01, oz=o.ozPerLot||100;
+    const bal=+((prefs||{}).bal)||0, rp=+((prefs||{}).risk)||0;
+    const d=Math.abs(+dist||0), money=bal*rp/100;
+    const raw=(d>0)?money/(d*oz):0;
+    const lots=Math.max(minLot, Math.floor(raw*100)/100);
+    const riskAt=d>0?+(d*lots*oz).toFixed(2):0;
+    const wantPct=+rp.toFixed(2);
+    const riskPct=bal>0?+(riskAt/bal*100).toFixed(2):0;
+    const needBal=rp>0?+(riskAt/(rp/100)).toFixed(2):0;
+    return {bal:bal,lots:lots,riskAt:riskAt,riskPct:riskPct,wantPct:wantPct,needBal:needBal,
+      overRisk:bal>0&&rp>0&&riskPct>wantPct+0.02};
+  }
+
+  // A setup the plan cannot afford must never be executed.
+  function riskBlocked(t){ return !!(t && t.entry!=null && t.overRisk); }
+
+  // Take the best setup that fits the risk plan; when none fits, return the best one anyway
+  // so the card can say why nothing was tradeable.
+  function chooseTrade(ranked, fits){
+    const list=ranked||[], ok=fits||function(d){ return !riskBlocked(d); };
+    return list.filter(d=>d.entry!=null&&ok(d))[0] || list.filter(ok)[0] || list[0] || null;
+  }
+
   // Judge one stored trade against the bars that closed after it was written.
   function judgeStep(it, bars, expire){
     expire=expire||{};
@@ -73,5 +100,5 @@
     return changed;
   }
 
-  return {aiLevelSource, costR, netStatus, group, judgeStep};
+  return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade};
 });

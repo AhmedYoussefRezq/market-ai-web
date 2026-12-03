@@ -1039,7 +1039,7 @@ function journalAdd(d){
   const sym=proEl('proSymbol')?.value||'XAUUSD';
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
   // Never log a trade the risk plan forbids.
-  if(d.overRisk || d.riskBlock) return null;
+  if(JL.riskBlocked(d) || d.riskBlock) return null;
   const items=journalLoad(), last=items[0];
   if(last && last.tf===d.tf && last.side===d.side && last.entry===d.entry && Date.now()-last.at<2*3600*1000) return last;
   const barT=(d.barT)||((GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0);
@@ -1351,16 +1351,11 @@ function tradeDraft(candles, tf, bf, live, gate){
   if(entry==null) return base;
   const stop=r2(entry-dir*P.sl*atrB), tp=r2(entry+dir*P.tp*atrB);
   const dist=r2(Math.abs(entry-stop));
-  const prefs=planPrefs(), bal=+prefs.bal||0, riskPct=+prefs.risk||0;
-  const money=bal*riskPct/100;
-  const rawLots=dist>0?money/(dist*100):0;
-  const lots=Math.max(0.01,Math.floor(rawLots*100)/100);
-  const riskAt=r2(dist*lots*100);
-  const wantPct=r2(riskPct), actualPct=r2(bal>0?riskAt/bal*100:0);
-  // The broker's smallest lot can risk more than the % typed in the plan, so the card has
-  // to state the real % and the balance that would keep the typed one.
-  const needBal=(riskPct>0)?r2(riskAt/(riskPct/100)):0;
-  const overRisk=bal>0 && riskPct>0 && actualPct>wantPct+0.02;
+  // Sizing and the verdict live in journal_logic.js: the rules draft and the AI's answer
+  // have to refuse exactly the same trades.
+  const rp=JL.riskPlan(dist, planPrefs());
+  const bal=rp.bal, lots=rp.lots, riskAt=rp.riskAt, wantPct=rp.wantPct,
+    actualPct=rp.riskPct, needBal=rp.needBal, overRisk=rp.overRisk;
   const pf=Math.min((gate&&gate.pf?gate.pf:0)/2,1);
   const rsiX=(plan.rsi<=30||plan.rsi>=70)?1:0.5;
   const gateX=(gate&&gate.pass)?1:0;
@@ -1579,14 +1574,9 @@ function aiToTrade(ai, base, live){
   let lots=0,riskAt=0,dist=0,bal=0,riskPct=0,wantPct=0,needBal=0,overRisk=false;
   if(hasLevels){
     dist=Math.abs(entry-stop);
-    const prefs=planPrefs(), b=+prefs.bal||0, rp=+prefs.risk||0;
-    const money=b*rp/100;
-    const raw=dist>0?money/(dist*100):0;
-    lots=Math.max(0.01,Math.floor(raw*100)/100);
-    riskAt=+(dist*lots*100).toFixed(2);
-    wantPct=+rp.toFixed(2); const actualPct=b>0?+(riskAt/b*100).toFixed(2):0;
-    riskPct=actualPct; needBal=rp>0?+(riskAt/(rp/100)).toFixed(2):0;
-    overRisk=b>0&&rp>0&&actualPct>wantPct+0.02; bal=b;
+    const rp=JL.riskPlan(dist, planPrefs());
+    lots=rp.lots; riskAt=rp.riskAt; riskPct=rp.riskPct; wantPct=rp.wantPct;
+    needBal=rp.needBal; overRisk=rp.overRisk; bal=rp.bal;
   }
   const rrCalc=hasLevels? +(Math.abs(tp-entry)/Math.abs(entry-stop)).toFixed(2) : null;
   const atr=base.atr||0;
@@ -1695,8 +1685,7 @@ async function proRecommend(){
     // A frame whose smallest lot breaks the risk plan cannot be taken, so a frame that fits
     // wins over a "better" one that does not; the card still names what was skipped.
     const ranked=drafts.slice().sort(byPf);
-    const fits=d=>!(d.entry!=null&&d.overRisk);
-    const draft=ranked.filter(d=>d.entry!=null&&fits(d))[0]||ranked.filter(fits)[0]||ranked[0];
+    const draft=JL.chooseTrade(ranked);
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
     draft.modeUsed=mode;
@@ -1708,7 +1697,7 @@ async function proRecommend(){
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ')
       +(skipped.length?(' · متخطّى: '+skipped.map(s=>s.tf+' ('+s.why+')').join(', ')):'');
     if(pick!==tf && !onlyMode) draft.fallbackFrom=tf;
-    if(draft.entry!=null && draft.overRisk){
+    if(JL.riskBlocked(draft)){
       riskBlockTrade(draft);
       renderTrade(draft);
       err('الصفقة مرفوضة — '+draft.riskMsg+' عدّل «مخاطرة %» أو «رأس المال» في خطة الصفقة.');
@@ -1831,7 +1820,7 @@ async function aiReview(draft, o){
       final.source = JL.aiLevelSource(draft, final);
       // The model's own levels can need a lot the plan cannot afford: rejected on risk, and
       // the rules trade (when there is one) keeps the card.
-      if(final.source!=='rules' && final.entry!=null && final.overRisk){
+      if(final.source!=='rules' && JL.riskBlocked(final)){
         const why='المستويات المقترحة بتحتاج '+((final.lots||0)).toFixed(2)+' لوت = مخاطرة '+
           fmt(final.riskPct)+'% > '+fmt(final.wantPct)+'%';
         if(draft.entry!=null)

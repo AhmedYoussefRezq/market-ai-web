@@ -24,6 +24,11 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Syntax
+        run: |
+          node --check pro.js
+          node --check journal_logic.js
+
       - name: Strategy checks
         run: node scripts/verify_strategy.js
 
