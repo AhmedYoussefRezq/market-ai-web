@@ -659,6 +659,12 @@
 - متوافق مع state القديم (timestamp رقمي)؛ entries القديمة من غير مستويات مش هتتتابع ومش هتكسر السكربت.
 - تحقق: 60 فحص Telegram + 66 فحص استراتيجية + `node --check` alerts.
 
+## Step 69 - إعدادات تنبيه Telegram ✅
+- `alerts/config.json`: تحكم بسيط من غير Secrets — `frames` (H4/D1)، `smc` (`any` أو `aligned`)، `quietHoursCairo` (مثال `23:00-07:00`، يمنع الإشارات الجديدة فقط)، `followups` on/off.
+- Override اختياري بالـenv: `ALERT_FRAMES`, `ALERT_SMC`, `ALERT_QUIET_CAIRO`, `ALERT_FOLLOWUPS`.
+- quiet hours لا تمنع متابعة TP/SL المفتوحة (إلا لو `followups:false`).
+- تحقق: 68 فحص Telegram + 66 فحص استراتيجية + `node --check`.
+
 ### القادم
 - المستخدم يشغّل التطبيق 2–4 أسابيع بمفتاحه ويجمع 30+ صفقة في السجل، ونقارن PF الحقيقي بـbacktest قبل أي اعتماد نهائي.
 - مرشح بحثي تالي: نسخة احتياطية/مزامنة للسجل (تصدير/استيراد JSON) عشان بيانات الإثبات ما تضيعش، ثم تنبيه Telegram.

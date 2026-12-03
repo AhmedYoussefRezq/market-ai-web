@@ -192,5 +192,21 @@ for (const frame of A.FRAMES) {
     ok(!st.sent.old && st.sent.keep && st.sent.obj, 'prune keeps new numeric/object, drops old numeric');
   }
 
+  /* 11) config: frames/smc/quiet/followups parsing */
+  {
+    const c1 = A.loadConfig({ ALERT_FRAMES: 'H4', ALERT_SMC: 'aligned', ALERT_FOLLOWUPS: 'false', ALERT_QUIET_CAIRO: '23:00-07:00' });
+    ok(c1.frames.join(',') === 'H4', 'config frames env override');
+    ok(c1.smc === 'aligned', 'config smc aligned');
+    ok(c1.followups === false, 'config followups false');
+    ok(c1.quietHoursCairo && c1.quietHoursCairo.start === 1380 && c1.quietHoursCairo.end === 420, 'config quiet parsed');
+    const c2 = A.loadConfig({});
+    ok(c2.frames.join(',') === 'H4,D1' && c2.smc === 'any' && c2.followups === true, 'config defaults');
+    // Quiet hours in Cairo: 22:30 UTC = 00:30 Cairo in summer? use fixed formatter logic by checking known instant.
+    // 2026-06-01T21:30:00Z is 00:30 EEST (UTC+3) => inside 23:00-07:00
+    ok(A.inQuietHours(Date.parse('2026-06-01T21:30:00Z'), { start: 23*60, end: 7*60 }) === true, 'quiet wraps midnight');
+    ok(A.inQuietHours(Date.parse('2026-06-01T10:00:00Z'), { start: 23*60, end: 7*60 }) === false, 'daytime not quiet');
+    ok(A.inQuietHours(Date.parse('2026-06-01T10:00:00Z'), null) === false, 'no quiet config');
+  }
+
   console.log('OK: all ' + checks + ' telegram alert checks passed');
 })().catch(e => { console.error('FAIL:', e && (e.stack || e.message)); process.exit(1); });

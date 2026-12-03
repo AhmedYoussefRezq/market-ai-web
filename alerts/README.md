@@ -29,6 +29,17 @@
 
 > متحطش التوكن في أي ملف أو محادثة. مكانه الوحيد هو GitHub Secrets.
 
+## إعدادات سريعة (من غير Secrets)
+
+عدّل `alerts/config.json` في الريبو:
+
+- `frames`: `["H4","D1"]` أو أي واحد منهم.
+- `smc`: `"any"` (الافتراضي) أو `"aligned"` (يبعت بس لما SMC متوافق).
+- `quietHoursCairo`: مثال `"23:00-07:00"` لمنع الإشارات الجديدة في الوقت ده (المتابعة TP/SL لسه شغالة)، أو `null` لإيقاف الهدوء.
+- `followups`: `true`/`false`.
+
+ممكن كمان تعمل Override بـenv في workflow: `ALERT_FRAMES`, `ALERT_SMC`, `ALERT_QUIET_CAIRO`, `ALERT_FOLLOWUPS`.
+
 ## تشغيل يدوي بدون رسالة
 
 من Actions شغّل الـworkflow من غير `test` — هيشتغل بنفس منطق المجدول.

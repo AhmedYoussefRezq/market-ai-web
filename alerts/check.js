@@ -19,6 +19,7 @@ const S = require(path.join(ROOT, 'strategy.js'));
 const SMC = require(path.join(ROOT, 'smc.js'));
 
 const STATE_FILE = path.join(__dirname, '.state.json');
+const CONFIG_FILE = path.join(__dirname, 'config.json');
 const HISTORY_FILE = path.join(ROOT, 'data/history/XAUUSD.json');
 const APP_URL = 'https://ahmedyoussefrezq.github.io/market-ai-web/pro.html';
 const MAX_BASIS_PCT = 2;
@@ -27,9 +28,49 @@ const FRAMES = [
   { tf: 'H4', iv: '4h', kraken: '240', step: 14400, profile: 'fast', maxAge: 90 },
   { tf: 'D1', iv: '1d', kraken: '1440', step: 86400, profile: 'swing', maxAge: 240 }
 ];
+const DEFAULT_CONFIG = { frames: ['H4', 'D1'], smc: 'any', quietHoursCairo: null, followups: true };
 
 function log(...a) { console.log(new Date().toISOString(), ...a); }
 function iso(sec) { return new Date(sec * 1000).toISOString(); }
+
+function loadConfig(env) {
+  env = env || process.env;
+  let file = {};
+  try { file = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch (e) {}
+  const cfg = Object.assign({}, DEFAULT_CONFIG, file && typeof file === 'object' ? file : {});
+  if (env.ALERT_FRAMES) cfg.frames = env.ALERT_FRAMES.split(/[,\s]+/).filter(Boolean);
+  if (env.ALERT_SMC) cfg.smc = env.ALERT_SMC;
+  if (env.ALERT_QUIET_CAIRO) cfg.quietHoursCairo = env.ALERT_QUIET_CAIRO;
+  if (env.ALERT_FOLLOWUPS != null && env.ALERT_FOLLOWUPS !== '') cfg.followups = !/^(0|false|no)$/i.test(env.ALERT_FOLLOWUPS);
+  const allowed = new Set(FRAMES.map(f => f.tf));
+  cfg.frames = (Array.isArray(cfg.frames) ? cfg.frames : [cfg.frames]).map(x => String(x).toUpperCase().trim()).filter(x => allowed.has(x));
+  if (!cfg.frames.length) cfg.frames = DEFAULT_CONFIG.frames.slice();
+  cfg.smc = /^(aligned|strict)$/.test(String(cfg.smc).toLowerCase()) ? 'aligned' : 'any';
+  cfg.followups = cfg.followups !== false;
+  cfg.quietHoursCairo = parseQuiet(cfg.quietHoursCairo);
+  return cfg;
+}
+function parseQuiet(v) {
+  if (v == null || v === false || v === '' || v === 'off' || v === 'none') return null;
+  if (typeof v === 'string') {
+    const m = v.match(/^\s*(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*$/);
+    if (!m) return null;
+    return { start: (+m[1]) * 60 + (+m[2] || 0), end: (+m[3]) * 60 + (+m[4] || 0) };
+  }
+  if (typeof v === 'object') {
+    const s = +v.start, e = +v.end;
+    if (isFinite(s) && isFinite(e)) return { start: s, end: e };
+  }
+  return null;
+}
+function inQuietHours(nowMs, q) {
+  if (!q) return false;
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(nowMs));
+  const h = +(parts.find(p => p.type === 'hour') || {}).value || 0;
+  const m = +(parts.find(p => p.type === 'minute') || {}).value || 0;
+  const cur = h * 60 + m;
+  return q.start === q.end ? true : q.start < q.end ? (cur >= q.start && cur < q.end) : (cur >= q.start || cur < q.end);
+}
 
 /* ---------- candle plumbing (same rules as pro.js) ---------- */
 function closedOnly(cs, step, nowSec) {
@@ -280,6 +321,10 @@ async function main() {
   if (dry) log('DRY RUN — nothing will be sent');
   if (!sessionStateAt(now)) { log('السوق مقفول — مفيش فحص.'); return; }
 
+  const cfg = loadConfig();
+  const quiet = inQuietHours(now, cfg.quietHoursCairo);
+  log('config', 'frames=' + cfg.frames.join(','), 'smc=' + cfg.smc, 'quiet=' + (quiet ? 'yes' : 'no'), 'followups=' + cfg.followups);
+
   let file;
   try { file = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')); }
   catch (e) { log('history file unreadable:', e.message); return; }
@@ -292,7 +337,7 @@ async function main() {
   let sent = 0, followups = 0, changed = false;
   const frameBars = {};
 
-  for (const frame of FRAMES) {
+  for (const frame of FRAMES.filter(f => cfg.frames.includes(f.tf))) {
     let hist = [];
     try { hist = historyCandles(file, frame.tf); } catch (e) { log(frame.tf, 'history decode failed:', e.message); continue; }
     if (hist.length < 120) { log(frame.tf, 'history too short:', hist.length); continue; }
@@ -310,6 +355,8 @@ async function main() {
 
     const key = frame.tf + '|' + r.plan.bias + '|' + r.plan.bar;
     if (state.sent[key]) { log(frame.tf, 'already alerted for bar', iso(r.plan.bar)); continue; }
+    if (quiet) { log(frame.tf, 'quiet hours — signal skipped'); continue; }
+    if (cfg.smc === 'aligned' && !(r.smc && r.smc.aligned)) { log(frame.tf, 'SMC not aligned — skipped by config'); continue; }
 
     let bf = 1, basis = null;
     if (spot && isFinite(spot.price) && r.rawLast.c > 0) {
@@ -332,7 +379,7 @@ async function main() {
   }
 
   // Follow up on every trade this bot already alerted, using closed market bars only.
-  for (const [key, raw] of Object.entries(state.sent)) {
+  if (cfg.followups) for (const [key, raw] of Object.entries(state.sent)) {
     const it = (raw && typeof raw === 'object') ? raw : null;
     if (!it || !frameBars[it.tf]) continue;
     const beforeEntered = !!it.entered, beforeStatus = it.status;
@@ -367,7 +414,8 @@ async function main() {
   log('done · alerts', sent, 'followups', followups);
 }
 
-module.exports = { FRAMES, JOURNAL_EXPIRE, closedOnly, snapTime, mergeSeries, evaluateFrame, evaluateSeries,
+module.exports = { FRAMES, JOURNAL_EXPIRE, DEFAULT_CONFIG, loadConfig, parseQuiet, inQuietHours,
+  closedOnly, snapTime, mergeSeries, evaluateFrame, evaluateSeries,
   buildMessage, buildFollowup, trackTrade, pruneState, sendTelegram, fetchSpot, fetchLive, main };
 
 if (require.main === module) main().catch(e => { console.error('fatal:', e && (e.stack || e.message)); process.exit(1); });
