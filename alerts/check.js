@@ -25,6 +25,7 @@ const APP_URL = 'https://ahmedyoussefrezq.github.io/market-ai-web/pro.html';
 const MAX_BASIS_PCT = 2;
 const JOURNAL_EXPIRE = { M15: 96, M30: 72, H1: 48, H4: 24, D1: 10 };
 const FRAMES = [
+  { tf: 'H1', iv: '1h', kraken: '60', step: 3600, profile: 'fast', maxAge: 45 },
   { tf: 'H4', iv: '4h', kraken: '240', step: 14400, profile: 'fast', maxAge: 90 },
   { tf: 'D1', iv: '1d', kraken: '1440', step: 86400, profile: 'swing', maxAge: 240 }
 ];

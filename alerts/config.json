@@ -2,5 +2,6 @@
   "frames": ["H4", "D1"],
   "smc": "any",
   "quietHoursCairo": null,
-  "followups": true
+  "followups": true,
+  "_note": "H1 مدعوم كخيار (محكوم بالبوابة) لكن الافتراضي H4/D1 لأن H1 تاريخيًا PF أضعف. لتفعيله: [\"H1\",\"H4\",\"D1\"]"
 }
