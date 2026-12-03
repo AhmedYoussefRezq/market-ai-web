@@ -1279,22 +1279,6 @@ function verdictAr(v){
   if(/^(wait|hold|skip|no[- ]?trade|استنى|انتظر|لا\s)/.test(s)) return 'استنى';
   return String(v).trim();
 }
-/* The model may propose changes, but it may never invent a level that breaks the
-   risk geometry the backtest was measured with. A rejected change is never shown
-   as an executable number — the card keeps the rules' levels and says why. */
-function checkAiLevels(ai,t){
-  if(!ai||verdictAr(ai.verdict)!=='عدّل') return null;
-  const e=Number(ai.entry), s=Number(ai.stop);
-  const tp=Number(Array.isArray(ai.targets)?ai.targets[0]:ai.targets), atr=t.atr||0;
-  if(![e,s,tp].every(isFinite)) return 'التعديل ناقص أرقام — اتجاهلناه واستمرينا على مستويات القواعد.';
-  const dir=t.long?1:-1, risk=(e-s)*dir, reward=(tp-e)*dir;
-  if(risk<=0||reward<=0) return 'التعديل عكّس اتجاه الوقف أو الهدف — اترفض.';
-  if(atr>0&&(risk<0.4*atr||risk>2.5*atr)) return 'وقف الـAI خارج نطاق 0.4–2.5×ATR — اترفض.';
-  if(reward/risk<1.2) return 'نسبة الهدف للوقف عند الـAI أقل من 1.2:1 — اترفض.';
-  if(t.entry!=null&&Math.abs(e-t.entry)>2*(atr||Math.abs(t.entry-t.stop)||1))
-    return 'دخول الـAI بعيد أكتر من 2×ATR عن مستوى القواعد — اترفض.';
-  return null;
-}
 function renderTradeSimple(t){
   const out=proEl('recOut'); if(!out) return;
   if(!t){ out.innerHTML='<p class="muted tiny">اضغط «توليد توصية».</p>'; return; }
@@ -1305,6 +1289,9 @@ function renderTradeSimple(t){
   if(t.entry==null){
     const blockMsg=t.dataBlock
       ? (t.dataMsg||'بيانات السوق مش مؤكدة — مفيش توصية.')
+      : t.aiNoLevels
+      ? 'الـAI اقترح '+(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة'+
+        (t.aiReject?(' — '+t.aiReject):'')+' فمفيش صفقة.'
       : t.strictBlock
       ? 'فلتر SMC الصارم: اتجاه '+(t.blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+esc(t.smcTrend||'—')+') — مفيش توصية.'
       : null;
@@ -1373,7 +1360,8 @@ function renderTrade(t){
       rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     }else{
-      rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side)+' (اتجاه فقط)</b>']);
+      rows.push(['الاتجاه','<b class="rec-dir '+(t.side==='WAIT'?'wait':t.long?'buy':'sell')+'">'+
+        esc(t.side==='WAIT'?'انتظار':t.side)+' (اتجاه فقط)</b>']);
       rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     }
@@ -1385,6 +1373,9 @@ function renderTrade(t){
          esc(t.blockedSide==='BUY'?'شراء':'بيع')+') مش متوافق مع SMC ('+esc(t.smcTrend||'—')+').<br>'+
          'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
          'لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.</div>'
+       : t.aiNoLevels
+       ? '<div class="nosetup"><b>الـAI اقترح '+esc(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة</b> — '+
+         esc(t.aiReject||'الأرقام مش متسقة مع هندسة المخاطرة بتاعة الباكتيست')+'. مفيش صفقة مسجّلة.</div>'
        : t.gatePass===false
        ? '<div class="nosetup"><b>لا توجد فرصة على '+esc(t.tf)+'</b> — البوابة رفضت (PF '+esc(fmt(t.gate&&t.gate.pf))+'). '+
          'الباكتيست أقل من PF '+esc(STRAT.minPF)+'. <button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button></div>'
@@ -1455,15 +1446,19 @@ function aiToTrade(ai, base, live){
   const rrIn=Number(ai.risk_reward);
   const gate=base.gate;
   let hasLevels=isFinite(entry)&&isFinite(stop)&&isFinite(tp)&&bias!=='WAIT';
+  let reject=null;
   if(hasLevels){
     const dir=long?1:-1, risk=(entry-stop)*dir, reward=(tp-entry)*dir, atr=base.atr||0;
-    if(!(risk>0&&reward>0)) hasLevels=false;
-    else if(atr>0&&(risk<0.3*atr||risk>3*atr)) hasLevels=false;
-    else if(reward/risk<1.2) hasLevels=false;
-    else if(Number.isFinite(live)&&atr>0&&Math.abs(entry-live)>5*atr) hasLevels=false;
+    if(!(risk>0&&reward>0)){ hasLevels=false; reject='مستويات الـAI عكست اتجاه الصفقة أو هدفها.'; }
+    else if(atr>0&&(risk<0.3*atr||risk>3*atr)){ hasLevels=false; reject='وقف الـAI خارج نطاق 0.3–3×ATR.'; }
+    else if(reward/risk<1.2){ hasLevels=false; reject='هدف الـAI أقل من 1.2× الوقف.'; }
+    else if(Number.isFinite(live)&&atr>0&&Math.abs(entry-live)>5*atr){ hasLevels=false; reject='دخول الـAI بعيد أكتر من 5×ATR عن السعر.'; }
   }
-  if(gate && !gate.pass) hasLevels=false;
-  const side=bias==='WAIT' ? (base.side||'BUY') : bias;
+  if(gate && !gate.pass){ hasLevels=false; reject=reject||'البوابة رفضت فريم الصفقة.'; }
+  // A side the model could not back with valid levels is shown as WAIT — never a BUY/SELL
+  // heading sitting above "لا توجد إشارة".
+  const aiNoLevels=!hasLevels&&bias!=='WAIT';
+  const side=aiNoLevels ? 'WAIT' : (bias==='WAIT' ? (base.side||'BUY') : bias);
   const kind=hasLevels?'market':'none';
   let lots=0,riskAt=0,dist=0,bal=0,riskPct=0,wantPct=0,needBal=0,overRisk=false;
   if(hasLevels){
@@ -1480,7 +1475,8 @@ function aiToTrade(ai, base, live){
   const rrCalc=hasLevels? +(Math.abs(tp-entry)/Math.abs(entry-stop)).toFixed(2) : null;
   const atr=base.atr||0;
   return Object.assign({},base,{
-    side, long, ready:bias!=='WAIT', kind,
+    side, long, ready:!aiNoLevels&&bias!=='WAIT', kind,
+    aiNoLevels, aiSide:aiNoLevels?bias:null, aiReject:aiNoLevels?reject:null,
     entry:hasLevels?+entry.toFixed(2):null,
     stop:hasLevels?+stop.toFixed(2):null,
     tp:hasLevels?+tp.toFixed(2):null,
@@ -1637,8 +1633,13 @@ async function proRecommend(){
     if(ai){
       ai._model=model; ai.symbol=symbol; ai.tf=pick;
       // AI is the generator now: build an executable trade from its levels, validated.
-      const final=aiToTrade(ai,draft,live) || draft;
+      let final=aiToTrade(ai,draft,live) || draft;
       final.source = (final===draft) ? 'rules' : 'ai';
+      // The model's numbers can be unusable while the rules' trade is still valid: the card
+      // keeps the executable rules levels and states why the proposal was dropped.
+      if(final.aiNoLevels && draft.entry!=null)
+        final=Object.assign({},draft,{source:'rules',ai:ai,
+          aiNoLevels:true,aiSide:final.aiSide,aiReject:final.aiReject});
       final.ai=ai;
       final.smcAligned=smcAligned(final.side,PRO_SMC);
       if(strict && final.entry!=null && !final.smcAligned){
@@ -1651,8 +1652,10 @@ async function proRecommend(){
         return;
       }
       if(final.smcAligned && smcValidated() && isFinite(final.conf)) final.conf=Math.min(100,final.conf+10);
-      ai._reject = (final.source==='ai') ? null : (checkAiLevels(ai,draft)||undefined);
-      proSaveRec(Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source}));
+      ai._reject = final.aiReject || undefined;
+      const recSave=Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source});
+      if(final.aiNoLevels){ recSave.bias='WAIT'; recSave.wait_conditions=final.aiReject||null; }
+      proSaveRec(recSave);
       if(logged){
         const saved=journalLoad(), row=saved.find(x=>x.id===logged.id);
         if(row){
@@ -1667,7 +1670,11 @@ async function proRecommend(){
         }
       }
       renderTrade(final);
-      err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.');
+      if(final.aiNoLevels && final.entry==null)
+        err('الـAI ('+model+') اقترح '+(final.aiSide==='BUY'?'شراء':'بيع')+' لكن '+
+          (final.aiReject||'مستوياته مش صالحة')+' — مفيش صفقة.');
+      else
+        err('صفقة '+final.side+' على '+pick+' — '+(final.source==='ai'?'توليد الـAI':'قواعد الباكتيست')+' ('+model+'): '+(ai.verdict||ai.bias)+'.');
     }else{
       draft.source='rules';
       draft.smcAligned=smcAligned(draft.side,PRO_SMC);
