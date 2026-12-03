@@ -85,6 +85,104 @@
   function driftBlocks(drift, on){ return !!on && !!drift && drift.level==='warn'; }
 
   // A skipped frame is only honest if the card says which one and why.
+  // One answer to "why is there no trade": which reason wins, what the card shows, what
+  // the user can do. The renderers paint this and decide nothing.
+  function refusal(t, opts){
+    if(!t || t.entry!=null) return null;
+    const o=opts||{};
+    const num=function(v){ return (v==null||!isFinite(+v))?'—':(+v).toFixed(2); };
+    const sideAr=function(s){ return s==='BUY'?'شراء':(s==='SELL'?'بيع':'انتظار'); };
+    const out=function(x){
+      return Object.assign({kind:'wait', title:'', reason:'', rows:[], hint:'', actions:[], simple:''}, x);
+    };
+
+    if(t.dataBlock) return out({
+      kind:'data',
+      title:'التحليل متوقف لحماية القرار',
+      reason:(t.dataMsg||'بيانات السوق مش مؤكدة')+'.',
+      hint:'صفقة على بيانات مش مؤكدة مش بتتسجل.',
+      actions:['health'],
+      simple:(t.dataMsg||'بيانات السوق مش مؤكدة — مفيش توصية.')
+    });
+
+    if(t.strictBlock) return out({
+      kind:'smc',
+      title:'فلتر SMC الصارم رفض الإشارة',
+      reason:'اتجاه القواعد ('+sideAr(t.blockedSide)+') مش متوافق مع SMC ('+(t.smcTrend||'—')+').',
+      rows:[{label:'اتجاه القواعد',value:sideAr(t.blockedSide)},
+            {label:'اتجاه SMC',value:t.smcTrend||'—'},
+            {label:'RSI / ATR',value:num(t.rsi)+' / '+num(t.atr)}],
+      hint:'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.',
+      simple:'فلتر SMC الصارم: اتجاه '+sideAr(t.blockedSide)+' مش متوافق مع SMC ('+(t.smcTrend||'—')+') — مفيش توصية.'
+    });
+
+    if(t.driftBlock){
+      const d=t.drift||{}, rows=[{label:'انحراف الأداء', value:'مرفوضة — الفريم تحت بوابته', tone:'bad'}];
+      if(d.n) rows.push({label:'أرقام الفريم',
+        value:'آخر '+d.n+' صفقة · PF '+num(d.pf)+' مقابل بوابة '+num(d.gatePf)+' ('+Math.round((d.ratio||0)*100)+'%)'});
+      if(t.driftSkipped && t.driftSkipped.length){
+        rows.push({label:'فريمات متوقفة',
+          value:t.driftSkipped.map(function(x){ return (x && x.tf) ? x.tf : String(x); }).join(', ')});
+      }
+      return out({
+        kind:'drift',
+        title:'الصفقة مرفوضة — فريم منحرف عن البوابة',
+        reason:(t.driftMsg||'الأداء الحقيقي أقل بكتير من الباكتيست')+'.',
+        rows:rows,
+        hint:'عايز تتداول عليه رغم كده؟ أوقف «منع الصفقة على فريم منحرف» في خطة الصفقة.',
+        simple:'الصفقة مرفوضة: '+(t.driftMsg||'الفريم منحرف عن البوابة.')
+      });
+    }
+
+    if(t.riskBlock){
+      if(t.riskCap) return out({
+        kind:'riskcap',
+        title:'الصفقة مرفوضة — حد المخاطرة المفتوحة',
+        reason:(t.riskMsg||'مجموع المخاطرة المفتوحة يعدّي الحد')+'.',
+        rows:[{label:'المخاطرة', value:'مرفوضة — حد المخاطرة المفتوحة', tone:'bad'},
+              {label:'المفتوح الآن', tone:'bad',
+               value:num(t.capOpen)+'% + '+num(t.capAdd)+'% = '+num(t.capTotal)+'% > حد '+num(t.capCap)+'%'}],
+        hint:'اقفل صفقة مفتوحة أو ارفع «حد المخاطرة المفتوحة» في خطة الصفقة.',
+        simple:'الصفقة مرفوضة: '+(t.riskMsg||'حد المخاطرة المفتوحة.')
+      });
+      return out({
+        kind:'risk',
+        title:'الصفقة مرفوضة — المخاطرة أعلى من الخطة',
+        reason:(t.riskMsg||'أقل حجم على الوسيط بيعمل مخاطرة أعلى من الخطة')+'.',
+        rows:[{label:'المخاطرة', value:'مرفوضة — أعلى من نسبة الخطة', tone:'bad'},
+              {label:'أقل حجم', value:(+t.lots||0).toFixed(2)+' لوت → '+num(t.riskAt)+'$ ('+num(t.riskPct)+'%)'},
+              {label:'المطلوب', value:num(t.wantPct)+'% · محتاج رأس مال '+num(t.needBal)+'$ على الأقل'}],
+        hint:'قلّل «مخاطرة %» أو ارفع «رأس المال» في خطة الصفقة، أو استخدم حساب cent بلوت أصغر.',
+        simple:'الصفقة مرفوضة: '+(t.riskMsg||'المخاطرة أعلى من الخطة.')
+      });
+    }
+
+    if(t.aiNoLevels) return out({
+      kind:'ailevels',
+      title:'الـAI اقترح '+sideAr(t.aiSide)+' لكن مستوياته مش صالحة',
+      reason:(t.aiReject||'الأرقام مش متسقة مع هندسة المخاطرة بتاعة الباكتيست')+'. مفيش صفقة مسجّلة.',
+      simple:'الـAI اقترح '+sideAr(t.aiSide)+' لكن مستوياته مش صالحة'+(t.aiReject?(' — '+t.aiReject):'')+' فمفيش صفقة.'
+    });
+
+    if(t.gatePass===false) return out({
+      kind:'gate',
+      title:'لا توجد فرصة على '+(t.tf||''),
+      reason:'البوابة رفضت (PF '+num(t.gate && t.gate.pf)+'). الباكتيست أقل من PF '+(o.minPF==null?'—':o.minPF)+'.',
+      actions:[t.modeUsed==='scalp'?'auto':'h4'],
+      simple:'لا توجد فرصة على '+(t.tf||'')+' — البوابة رفضت (PF '+num(t.gate && t.gate.pf)+').'
+    });
+
+    return out({
+      kind:'wait',
+      title:'مفيش مستوى دخول صالح على '+(t.tf||''),
+      reason:'آخر شمعة مقفولة مش مكوّنة مستوى دخول — مفيش صفقة أسجّلها دلوقتي.',
+      rows:[{label:'الاتجاه', tone:(t.side==='BUY'?'buy':t.side==='SELL'?'sell':'wait'),
+             value:(t.side==='WAIT'||!t.side)?'انتظار':(sideAr(t.side)+' (اتجاه فقط)')},
+            {label:'شرط الدخول', value:t.nextLevel?('السعر يلمس '+num(t.nextLevel)+' فيتكسّر RSI خط 50'):'—'},
+            {label:'RSI / ATR', value:num(t.rsi)+' / '+num(t.atr)}]
+    });
+  }
+
   function driftSkipNote(skipped){
     const list=(skipped||[]).filter(function(s){ return s && s.tf; });
     if(!list.length) return '';
@@ -160,5 +258,6 @@
   }
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
-    openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow};
+    openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
+    refusal};
 });

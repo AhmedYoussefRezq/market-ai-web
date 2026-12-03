@@ -262,6 +262,67 @@ const C = { spread: 0.3, commission: 0 };
   eq('no row when nothing was skipped', JL.driftSkipRow([]), null);
 }
 
+/* ---------- 11) one refusal model for both cards ---------- */
+{
+  const base = { tf: 'D1', side: 'WAIT', rsi: 51.2, atr: 92.8, entry: null };
+  eq('a trade that exists is never a refusal', JL.refusal(Object.assign({}, base, { entry: 3753.1 })), null);
+  eq('no draft means no refusal either', JL.refusal(null), null);
+
+  const data = JL.refusal(Object.assign({}, base, { dataBlock: true, dataMsg: 'سعر متأخر' }));
+  eq('data block wins', data.kind, 'data');
+  eq('data block offers the health button', data.actions.join(','), 'health');
+  ok('data block names the reason', data.reason.indexOf('سعر متأخر') === 0, data.reason);
+
+  const smc = JL.refusal(Object.assign({}, base, { strictBlock: true, blockedSide: 'SELL', smcTrend: 'down' }));
+  eq('smc block is its own kind', smc.kind, 'smc');
+  eq('smc block shows the three comparison rows', smc.rows.length, 3);
+  eq('smc rows carry both directions', smc.rows[0].value + '/' + smc.rows[1].value, 'بيع/down');
+  ok('smc hint points at the toggle', smc.hint.indexOf('SMC صارم') > 0, smc.hint);
+  ok('smc simple text says no trade', smc.simple.indexOf('مفيش توصية') > 0, smc.simple);
+
+  const drift = JL.refusal(Object.assign({}, base, { driftBlock: true, driftMsg: 'PF أقل من البوابة',
+    drift: { n: 12, pf: 0.64, gatePf: 2.18, ratio: 0.29, level: 'warn' }, driftSkipped: ['D1', 'H4'] }));
+  eq('drift refusal is its own kind', drift.kind, 'drift');
+  ok('drift rows keep the numbers', drift.rows[1].value.indexOf('PF 0.64 مقابل بوابة 2.18') > 0, drift.rows[1].value);
+  eq('drift rows list skipped frames as strings', drift.rows[2].value, 'D1, H4');
+  ok('drift hint names the switch', drift.hint.indexOf('منع الصفقة على فريم منحرف') > 0, drift.hint);
+  eq('drift refusal offers no buttons', drift.actions.length, 0);
+  ok('drift simple text names the reason', drift.simple.indexOf('PF أقل من البوابة') > 0, drift.simple);
+
+  const risk = JL.refusal(Object.assign({}, base, { riskBlock: true, riskMsg: '13.9% مخاطرة',
+    lots: 0.01, riskAt: 138.87, riskPct: 13.9, wantPct: 1, needBal: 13887 }));
+  eq('risk refusal is its own kind', risk.kind, 'risk');
+  eq('risk rows show the size and the capital needed', risk.rows.length, 3);
+  ok('risk row has the minimum lot maths', risk.rows[1].value.indexOf('0.01 لوت → 138.87$') === 0, risk.rows[1].value);
+  ok('risk hint offers the cent account', risk.hint.indexOf('cent') > 0, risk.hint);
+
+  const cap = JL.refusal(Object.assign({}, base, { riskBlock: true, riskCap: true, riskMsg: 'الحد 5%',
+    capOpen: 4, capAdd: 0.83, capTotal: 4.83, capCap: 5 }));
+  eq('the open-risk cap has its own kind', cap.kind, 'riskcap');
+  ok('the cap row does the sum', cap.rows[1].value.indexOf('4.00% + 0.83% = 4.83%') === 0, cap.rows[1].value);
+  ok('the cap hint says what to close', cap.hint.indexOf('اقفل صفقة') === 0, cap.hint);
+
+  const ai = JL.refusal(Object.assign({}, base, { aiNoLevels: true, aiSide: 'BUY', aiReject: 'وقف بعيد' }));
+  eq('bad AI levels are their own kind', ai.kind, 'ailevels');
+  ok('bad AI levels keep the model reason', ai.reason.indexOf('وقف بعيد') === 0, ai.reason);
+  ok('bad AI levels say nothing was logged', ai.reason.indexOf('مفيش صفقة مسجّلة') > 0, ai.reason);
+
+  const gate = JL.refusal(Object.assign({}, base, { gatePass: false, gate: { pf: 0.82 }, modeUsed: 'scalp' }),
+    { minPF: 1.8 });
+  eq('a failing gate is its own kind', gate.kind, 'gate');
+  ok('a failing gate quotes the floor', gate.reason.indexOf('PF 1.8') > 0, gate.reason);
+  eq('scalp offers the auto mode', gate.actions.join(','), 'auto');
+  eq('other modes offer H4',
+    JL.refusal(Object.assign({}, base, { gatePass: false, gate: { pf: 0.82 }, modeUsed: 'swing' })).actions.join(','), 'h4');
+
+  const wait = JL.refusal(Object.assign({}, base, { nextLevel: 3740 }));
+  eq('no level at all is the wait kind', wait.kind, 'wait');
+  eq('wait keeps the direction rows', wait.rows.length, 3);
+  ok('wait says which level to watch', wait.rows[1].value.indexOf('3740.00') > 0, wait.rows[1].value);
+  eq('wait has no simple text of its own', wait.simple, '');
+  eq('wait offers no buttons', wait.actions.length, 0);
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

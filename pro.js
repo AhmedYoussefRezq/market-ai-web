@@ -1415,30 +1415,13 @@ function renderTradeSimple(t){
   const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
   const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
   if(t.entry==null){
-    const blockMsg=t.driftBlock
-      ? 'الصفقة مرفوضة: '+esc(t.driftMsg||'الفريم منحرف عن البوابة.')
-      : t.riskBlock
-      ? 'الصفقة مرفوضة: '+esc(t.riskMsg||'المخاطرة أعلى من الخطة.')
-      : t.dataBlock
-      ? (t.dataMsg||'بيانات السوق مش مؤكدة — مفيش توصية.')
-      : t.aiNoLevels
-      ? 'الـAI اقترح '+(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة'+
-        (t.aiReject?(' — '+t.aiReject):'')+' فمفيش صفقة.'
-      : t.strictBlock
-      ? 'فلتر SMC الصارم: اتجاه '+(t.blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+esc(t.smcTrend||'—')+') — مفيش توصية.'
-      : null;
+    const ref=JL.refusal(t,{minPF:STRAT.minPF});
+    const blockMsg=ref?ref.simple:'';
+    const btns=ref?(ref.actions||[]).map(id=>REC_ACTION_SIMPLE[id]||'').join(''):'';
     out.innerHTML='<div class="simple-hero"><div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
-      '<p class="simple-sub">'+(blockMsg
-        ? blockMsg
-        : (t.gatePass===false
-          ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
-          : 'لا توجد إشارة دلوقتي — انتظر.'))+'</p>'+
-      (t.dataBlock?'<button class="rec-gen-btn" onclick="runHealth()">افحص البيانات</button>':'')+
-      (!t.strictBlock&&!t.dataBlock&&t.gatePass===false?(t.modeUsed==='scalp'
-        ?'<button class="rec-gen-btn" onclick="switchModeAndRegen(&quot;auto&quot;)">جرّب الوضع التلقائي</button>'
-        :'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>'):'')+
+      '<p class="simple-sub">'+esc(blockMsg||'لا توجد إشارة دلوقتي — انتظر.')+'</p>'+btns+
       (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
-      (t.strictBlock?'<p class="muted tiny">تقدر توقف الفلتر من «SMC صارم» في الشريط العلوي.</p>':'')+
+      (ref&&ref.kind==='smc'?'<p class="muted tiny">تقدر توقف الفلتر من «SMC صارم» في الشريط العلوي.</p>':'')+
       '</div>';
     return;
   }
@@ -1476,6 +1459,28 @@ function copyTrade(){
   const txt=side+' '+t.tf+' | دخول '+fmt(t.entry)+' | وقف '+fmt(t.stop)+' | هدف '+fmt(t.tp)+' | R:R 1:'+fmt(t.rr);
   try{ navigator.clipboard.writeText(txt); err('نسخ ✅ '+txt); }catch(e){ err(txt); }
 }
+/* ---------- رفض التوصية: موديل واحد نقي ---------- */
+// The card used to explain a refusal with a chain of ternaries duplicated in the full and
+// the simple view, and they could disagree. One pure model decides the reason, the rows,
+// the hint and the buttons; the views only paint it.
+const REC_ACTION={
+  health:'<button onclick="runHealth()">افحص البيانات</button>',
+  auto:'<button onclick="switchModeAndRegen(\'auto\')">جرّب الوضع التلقائي</button>',
+  h4:'<button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button>'
+};
+const REC_ACTION_SIMPLE={
+  health:'<button class="rec-gen-btn" onclick="runHealth()">افحص البيانات</button>',
+  auto:'<button class="rec-gen-btn" onclick="switchModeAndRegen(&quot;auto&quot;)">جرّب الوضع التلقائي</button>',
+  h4:'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>'
+};
+const REC_TONE={bad:'rec-merge bad',part:'rec-merge part',ok:'rec-merge ok',buy:'rec-dir buy',sell:'rec-dir sell',wait:'rec-dir wait'};
+function recRefusal(t){
+  const ref=JL.refusal(t,{minPF:STRAT.minPF});
+  if(!ref) return null;
+  const rows=ref.rows||[];
+  return {ref:ref, rows:rows, html:rows.map(r=>'<div class="rec-row"><span>'+esc(r.label)+'</span>'+
+      (r.tone?'<b class="'+(REC_TONE[r.tone]||'')+'">'+esc(r.value)+'</b>':esc(r.value))+'</div>').join('')};
+}
 function renderTrade(t){
   if(REC_PIN && t!==REC_PIN) return;
   LAST_DRAFT=t;
@@ -1503,62 +1508,16 @@ function renderTrade(t){
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
     :'<b class="rec-merge bad">مرفوض ⛔ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'):'—']);
   if(t.entry==null){
-    if(t.dataBlock){
-      rows.push(['فحص البيانات','<b class="rec-merge bad">متوقف</b>']);
-    }else if(t.strictBlock){
-      rows.push(['فلتر SMC','<b class="rec-merge part">صارم — رفض الإشارة</b>']);
-      rows.push(['اتجاه القواعد','<b class="rec-dir '+(t.blockedSide==='BUY'?'buy':'sell')+'">'+esc(t.blockedSide==='BUY'?'شراء':'بيع')+'</b>']);
-      rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
-      rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
-    }else if(t.driftBlock){
-      rows.push(['انحراف الأداء','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">الفريم تحت بوابته</i>']);
-      if(t.drift) rows.push(['أرقام الفريم',esc('آخر '+fmt(t.drift.n)+' صفقة · PF '+fmt(t.drift.pf)+
-        ' مقابل بوابة '+fmt(t.drift.gatePf)+' ('+Math.round((t.drift.ratio||0)*100)+'%)')]);
-      if(t.driftSkipped&&t.driftSkipped.length) rows.push(['فريمات متوقفة',esc(t.driftSkipped.join(', '))]);
-    }else if(t.riskBlock){
-      rows.push(['المخاطرة','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">'+
-        (t.riskCap?'حد المخاطرة المفتوحة':'أعلى من نسبة الخطة')+'</i>']);
-      if(t.riskCap){
-        rows.push(['المفتوح الآن',esc(fmt(t.capOpen))+'% + '+esc(fmt(t.capAdd))+'% = '+
-          '<b class="rec-merge bad">'+esc(fmt(t.capTotal))+'%</b> > حد '+esc(fmt(t.capCap))+'%']);
-      }else{
-        rows.push(['أقل حجم',esc(((t.lots||0)).toFixed(2))+' لوت → '+esc(fmt(t.riskAt))+'$ ('+esc(fmt(t.riskPct))+'%)']);
-        rows.push(['المطلوب',esc(fmt(t.wantPct))+'% · محتاج رأس مال '+esc(fmt(t.needBal))+'$ على الأقل']);
-      }
-    }else{
-      rows.push(['الاتجاه','<b class="rec-dir '+(t.side==='WAIT'?'wait':t.long?'buy':'sell')+'">'+
-        esc(t.side==='WAIT'?'انتظار':t.side+' (اتجاه فقط)')+'</b>']);
-      rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
-      rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
-    }
-     const noSetup = t.dataBlock
-       ? '<div class="nosetup"><b>التحليل متوقف لحماية القرار</b> — '+esc(t.dataMsg||'بيانات السوق مش مؤكدة')+'. '+
-         '<button onclick="runHealth()">افحص البيانات</button></div>'
-       : t.strictBlock
-       ? '<div class="nosetup"><b>فلتر SMC الصارم رفض الإشارة</b> — اتجاه القواعد ('+
-         esc(t.blockedSide==='BUY'?'شراء':'بيع')+') مش متوافق مع SMC ('+esc(t.smcTrend||'—')+').<br>'+
-         'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
-         'لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.</div>'
-       : t.driftBlock
-       ? '<div class="nosetup"><b>الصفقة مرفوضة — فريم منحرف عن البوابة</b> — '+esc(t.driftMsg||'')+
-         ' عايز تتداول عليه رغم كده؟ أوقف «منع الصفقة على فريم منحرف» في خطة الصفقة.</div>'
-       : t.riskBlock
-       ? '<div class="nosetup"><b>الصفقة مرفوضة — '+(t.riskCap?'حد المخاطرة المفتوحة':'المخاطرة أعلى من الخطة')+
-         '</b> — '+esc(t.riskMsg||'')+(t.riskCap
-           ? ' اقفل صفقة مفتوحة أو ارفع «حد المخاطرة المفتوحة» في خطة الصفقة.'
-           : ' قلّل «مخاطرة %» أو ارفع «رأس المال» في خطة الصفقة، أو استخدم حساب cent بلوت أصغر.')+'</div>'
-       : t.aiNoLevels
-       ? '<div class="nosetup"><b>الـAI اقترح '+esc(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة</b> — '+
-         esc(t.aiReject||'الأرقام مش متسقة مع هندسة المخاطرة بتاعة الباكتيست')+'. مفيش صفقة مسجّلة.</div>'
-       : t.gatePass===false
-       ? '<div class="nosetup"><b>لا توجد فرصة على '+esc(t.tf)+'</b> — البوابة رفضت (PF '+esc(fmt(t.gate&&t.gate.pf))+'). '+
-         'الباكتيست أقل من PF '+esc(STRAT.minPF)+'. '+(t.modeUsed==='scalp'
-           ? '<button onclick="switchModeAndRegen(\'auto\')">جرّب الوضع التلقائي</button>'
-           : '<button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button>')+'</div>'
-       : '<p class="rec-note">مفيش مستوى دخول صالح على '+esc(t.tf)+' من آخر شمعة مقفولة — مفيش صفقة أسجّلها عليك دلوقتي.</p>';
-     out.innerHTML=rows.map(x=>'<div class="rec-row"><span>'+x[0]+'</span>'+x[1]+'</div>').join('')+
-       noSetup+(t.scan?(' · اتفحص: '+esc(t.scan)):'');
-     return;
+    const ref=JL.refusal(t,{minPF:STRAT.minPF});
+    if(!ref){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
+    const paint=recRefusal(t);
+    const btns=(ref.actions||[]).map(id=>REC_ACTION[id]||'').join('');
+    const body=ref.kind==='wait'
+      ? '<p class="rec-note">'+esc(ref.title+' — '+ref.reason)+'</p>'
+      : '<div class="nosetup"><b>'+esc(ref.title)+'</b>'+
+        (ref.reason?(' — '+esc(ref.reason)):'')+(ref.hint?('<br>'+esc(ref.hint)):'')+(btns?(' '+btns):'')+'</div>';
+    out.innerHTML=(paint?paint.html:'')+body+(t.scan?(' · اتفحص: '+esc(t.scan)):'');
+    return;
   }
   rows.push(['نوع الدخول',t.kind==='pending'
     ?'<b class="rec-dir wait">أمر معلّق</b> <i class="tiny">'+esc(t.side)+' عند '+esc(fmt(t.entry))+'</i>'
