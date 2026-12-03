@@ -154,6 +154,43 @@ for (const frame of A.FRAMES) {
   try { await A.sendTelegram('t', 'c', 'x'); } catch (e) { threw = e.message; }
   ok(threw && threw.includes('400') && threw.includes('chat not found'), 'Telegram errors must surface');
 
-  global.fetch = savedFetch;
+    global.fetch = savedFetch;
+
+  /* 9) follow-up tracking: win / loss / expired / entered / stop-first */
+  {
+    const base = { tf: 'H4', side: 'BUY', bar: 1000, entry: 100, stop: 95, tp: 110, rr: 2, status: 'pending', entered: false, lastBarT: 1000, bf: 1 };
+    const t1 = { ...base };
+    ok(A.trackTrade(t1, [{ t: 4600, h: 99.5, l: 99, c: 99.2 }]) === 'updated', 'pending touchless bar updates lastBarT');
+    ok(t1.status === 'pending' && t1.lastBarT === 4600, 'pending remains pending');
+    const t1e = { ...base };
+    ok(A.trackTrade(t1e, [{ t: 4600, h: 101, l: 99, c: 100 }]) === 'entered', 'pending entry touch marks entered');
+    const t2 = { ...base };
+    ok(A.trackTrade(t2, [{ t: 4600, h: 105, l: 99, c: 104 }, { t: 8200, h: 111, l: 106, c: 110 }]) === 'win', 'buy reaches target');
+    ok(t2.status === 'win' && t2.r === 2, 'win records R');
+    const t3 = { ...base };
+    ok(A.trackTrade(t3, [{ t: 4600, h: 101, l: 99, c: 100 }, { t: 8200, h: 100, l: 94, c: 95 }]) === 'loss', 'buy hits stop');
+    ok(t3.status === 'loss' && t3.r === -1, 'loss records -1R');
+    const t4 = { ...base, side: 'SELL', entry: 100, stop: 105, tp: 90 };
+    ok(A.trackTrade(t4, [{ t: 4600, h: 101, l: 97, c: 98 }, { t: 8200, h: 106, l: 99, c: 105 }]) === 'loss', 'sell hits stop');
+    const t5 = { ...base };
+    ok(A.trackTrade(t5, [{ t: 4600, h: 112, l: 94, c: 100 }]) === 'loss', 'same-bar TP+SL counts as loss (stop-first)');
+    const t6 = { ...base, lastBarT: 1000 };
+    const bars = Array.from({ length: 25 }, (_, i) => ({ t: 4600 + i * 14400, h: 99, l: 98, c: 98.5 }));
+    ok(A.trackTrade(t6, bars) === 'expired', 'pending expires after JOURNAL_EXPIRE bars');
+    ok(t6.status === 'expired' && t6.r === 0, 'expired has zero R');
+  }
+
+  /* 10) follow-up message + old-state prune compatibility */
+  {
+    const msg = A.buildFollowup({ tf: 'H4', side: 'BUY', entry: 100, stop: 95, tp: 110, bf: 1.01, r: 2 }, 'win');
+    ok(msg.includes('✅ الهدف اتلمس'), 'win followup header');
+    ok(msg.includes('101.00'), 'followup uses stored bf');
+    ok(msg.includes('+2R'), 'followup shows R');
+    ok(msg.includes('تحليل فقط'), 'followup disclaimer');
+    const st = { sent: { old: Date.now() - 61 * 86400000, keep: Date.now(), obj: { at: Date.now() } } };
+    A.pruneState(st, Date.now());
+    ok(!st.sent.old && st.sent.keep && st.sent.obj, 'prune keeps new numeric/object, drops old numeric');
+  }
+
   console.log('OK: all ' + checks + ' telegram alert checks passed');
 })().catch(e => { console.error('FAIL:', e && (e.stack || e.message)); process.exit(1); });

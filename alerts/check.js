@@ -22,6 +22,7 @@ const STATE_FILE = path.join(__dirname, '.state.json');
 const HISTORY_FILE = path.join(ROOT, 'data/history/XAUUSD.json');
 const APP_URL = 'https://ahmedyoussefrezq.github.io/market-ai-web/pro.html';
 const MAX_BASIS_PCT = 2;
+const JOURNAL_EXPIRE = { M15: 96, M30: 72, H1: 48, H4: 24, D1: 10 };
 const FRAMES = [
   { tf: 'H4', iv: '4h', kraken: '240', step: 14400, profile: 'fast', maxAge: 90 },
   { tf: 'D1', iv: '1d', kraken: '1440', step: 86400, profile: 'swing', maxAge: 240 }
@@ -205,9 +206,58 @@ function saveState(st) {
     return true;
   } catch (e) { log('state save failed:', e.message); return false; }
 }
+function sentAt(v) { return v && typeof v === 'object' ? +v.at || 0 : +v || 0; }
 function pruneState(st, now) {
   const cut = now - 60 * 86400000;
-  Object.keys(st.sent || {}).forEach(k => { if (!(st.sent[k] > cut)) delete st.sent[k]; });
+  Object.keys(st.sent || {}).forEach(k => { if (!(sentAt(st.sent[k]) > cut)) delete st.sent[k]; });
+}
+
+/* ---------- follow-up: track signaled trades on closed bars ---------- */
+function trackTrade(it, bars) {
+  if (!it || !bars || !bars.length) return null;
+  if (it.status === 'win' || it.status === 'loss' || it.status === 'expired') return null;
+  const side = it.side, entry = +it.entry, stop = +it.stop, tp = +it.tp;
+  if (!['BUY', 'SELL'].includes(side) || !(entry > 0) || !(stop > 0) || !(tp > 0)) return null;
+  let changed = false, justEntered = false;
+  for (const b of bars) {
+    if (!b || !(b.t > (it.lastBarT || it.barT || 0))) continue;
+    if (!it.entered) {
+      const touch = side === 'BUY' ? b.h >= entry : b.l <= entry;
+      if (!touch) { it.lastBarT = b.t; changed = true; continue; }
+      it.entered = true; it.status = 'open'; it.enteredAt = b.t; changed = true; justEntered = true;
+    }
+    const stopHit = side === 'BUY' ? b.l <= stop : b.h >= stop;
+    const tpHit = side === 'BUY' ? b.h >= tp : b.l <= tp;
+    // Stop-first when one closed bar touches both: honest, conservative.
+    if (stopHit) { it.status = 'loss'; it.r = -1; it.closedAt = b.t; it.lastBarT = b.t; return 'loss'; }
+    if (tpHit) { it.status = 'win'; it.r = +(it.rr || 2); it.closedAt = b.t; it.lastBarT = b.t; return 'win'; }
+    it.lastBarT = b.t; changed = true;
+  }
+  if (!it.entered && it.status === 'pending') {
+    const seen = bars.filter(b => b && b.t > (it.barT || 0)).length;
+    if (seen >= (JOURNAL_EXPIRE[it.tf] || 24)) {
+      it.status = 'expired'; it.r = 0; it.closedAt = it.lastBarT || it.barT; return 'expired';
+    }
+  }
+  return justEntered ? 'entered' : (changed ? 'updated' : null);
+}
+function buildFollowup(it, event) {
+  const ar = it.side === 'BUY' ? 'شراء' : 'بيع';
+  const lv = v => num((+v) * (+it.bf || 1));
+  const head = event === 'win' ? '✅ الهدف اتلمس'
+    : event === 'loss' ? '❌ الوقف اتلمس'
+    : event === 'expired' ? '⏳ الصفقة انتهت صلاحيتها'
+    : event === 'entered' ? '▶️ السعر لمس الدخول'
+    : 'تحديث صفقة';
+  const lines = [
+    head + ' — XAUUSD · ' + it.tf + ' · ' + ar,
+    'دخول: ' + lv(it.entry) + ' · وقف: ' + lv(it.stop) + ' · هدف: ' + lv(it.tp),
+  ];
+  if (event === 'win' || event === 'loss') lines.push('النتيجة: ' + (it.r > 0 ? '+' : '') + it.r + 'R');
+  if (event === 'expired') lines.push('الدخول ما اتلمسش خلال فترة صلاحية الإشارة.');
+  if (event === 'entered') lines.push('الصفقة بقت مفتوحة — الوقف والهدف لسه متراقبين.');
+  lines.push('', 'متابعة على شموع مقفولة — تحليل فقط.', APP_URL);
+  return lines.join('\n');
 }
 
 /* ---------- main ---------- */
@@ -239,7 +289,8 @@ async function main() {
 
   const state = loadState();
   state.sent = state.sent || {};
-  let sent = 0, changed = false;
+  let sent = 0, followups = 0, changed = false;
+  const frameBars = {};
 
   for (const frame of FRAMES) {
     let hist = [];
@@ -251,6 +302,7 @@ async function main() {
 
     const r = evaluateFrame(frame, hist, live, nowSec);
     if (r.error) { log(frame.tf, 'skip:', r.error); continue; }
+    frameBars[frame.tf] = r.bars;
     log(frame.tf, 'bars', r.cs.length, 'last', iso(r.last.t), src,
       'gate', r.gate.pass ? 'pass' : 'fail', 'PF', r.gate.pf,
       'plan', r.plan ? r.plan.bias : '-', 'age', r.ageMin + 'm');
@@ -269,8 +321,40 @@ async function main() {
     const text = buildMessage(frame, r, bf, basis);
     if (dry) { console.log('--- DRY ---\n' + text + '\n----------'); }
     else await sendTelegram(token, chat, text);
-    state.sent[key] = now; changed = true; sent++;
+    state.sent[key] = {
+      at: now, tf: frame.tf, side: r.plan.bias, bar: r.plan.bar,
+      entry: r.plan.entry, stop: r.plan.stop, tp: r.plan.targets[0], rr: r.plan.rr,
+      status: 'pending', entered: false, lastBarT: r.plan.bar,
+      bf, basis, src: spot ? spot.source : null
+    };
+    changed = true; sent++;
     log(frame.tf, 'alert', r.plan.bias, 'entry', r.plan.entry, 'bf', bf, 'spot', spot ? spot.source : 'none');
+  }
+
+  // Follow up on every trade this bot already alerted, using closed market bars only.
+  for (const [key, raw] of Object.entries(state.sent)) {
+    const it = (raw && typeof raw === 'object') ? raw : null;
+    if (!it || !frameBars[it.tf]) continue;
+    const beforeEntered = !!it.entered, beforeStatus = it.status;
+    const ev = trackTrade(it, frameBars[it.tf]);
+    if (!ev) continue;
+    changed = true;
+    if (ev === 'entered' || ev === 'updated') {
+      if (ev === 'entered' && !beforeEntered) {
+        const text = buildFollowup(it, 'entered');
+        if (dry) console.log('--- DRY FOLLOWUP ---\n' + text + '\n--------------------');
+        else await sendTelegram(token, chat, text);
+        followups++;
+      }
+      continue;
+    }
+    if ((ev === 'win' || ev === 'loss' || ev === 'expired') && beforeStatus !== ev) {
+      const text = buildFollowup(it, ev);
+      if (dry) console.log('--- DRY FOLLOWUP ---\n' + text + '\n--------------------');
+      else await sendTelegram(token, chat, text);
+      followups++;
+      log(it.tf, 'followup', ev, key);
+    }
   }
 
   pruneState(state, now);
@@ -280,10 +364,10 @@ async function main() {
       try { fs.appendFileSync(process.env.GITHUB_OUTPUT, 'changed=true\n'); } catch (e) {}
     }
   }
-  log('done · alerts', sent);
+  log('done · alerts', sent, 'followups', followups);
 }
 
-module.exports = { FRAMES, closedOnly, snapTime, mergeSeries, evaluateFrame, evaluateSeries,
-  buildMessage, sendTelegram, fetchSpot, fetchLive, main };
+module.exports = { FRAMES, JOURNAL_EXPIRE, closedOnly, snapTime, mergeSeries, evaluateFrame, evaluateSeries,
+  buildMessage, buildFollowup, trackTrade, pruneState, sendTelegram, fetchSpot, fetchLive, main };
 
 if (require.main === module) main().catch(e => { console.error('fatal:', e && (e.stack || e.message)); process.exit(1); });
