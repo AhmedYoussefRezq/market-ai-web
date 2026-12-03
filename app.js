@@ -561,7 +561,10 @@ async function fetchGoldCandles(interval='H1'){
 // dealer quoted 3675), so the live quote comes from TradingView's public scanner:
 // real XAUUSD bid/ask from the dealer feeds, CORS-open, same endpoint as the macro board.
 const GOLD_SPOT_FEEDS = ['FX_IDC:XAUUSD','OANDA:XAUUSD','FOREXCOM:XAUUSD','TVC:GOLD'];
-var GOLD_SPOT_CACHE = {at:0, price:null, source:null};
+// Feeds must agree before a level is quoted. Dealer quotes normally sit within a few
+// cents; 0.6% catches a broken/delayed feed without blocking normal basis noise.
+const GOLD_AGREE_PCT = 0.6;
+var GOLD_SPOT_CACHE = {at:0, price:null, source:null, sources:[], deviation_pct:null, agree:null};
 var GOLD_SPOT_SOURCE = null;
 async function fetchGoldDealer(){
   if(GOLD_SPOT_CACHE.price && Date.now()-GOLD_SPOT_CACHE.at < 2500) return GOLD_SPOT_CACHE;
@@ -576,23 +579,32 @@ async function fetchGoldDealer(){
     if(!r.ok) throw new Error('HTTP '+r.status);
     const d=await r.json(), rows={};
     (d.data||[]).forEach(row=>{ rows[row.s]=row.d; });
+    // Read every feed, not just the first: one delayed dealer must never set the price
+    // silently. The quote closest to the median wins so a single bad print cannot win.
+    const quotes=[];
     for(const tid of GOLD_SPOT_FEEDS){
       const row=rows[tid]; if(!row) continue;
       const close=Number(row[0]), bid=Number(row[1]), ask=Number(row[2]);
-      // Mid of a real two-sided quote beats the last trade; close is the fallback.
       const p = isFinite(bid)&&isFinite(ask)&&bid>0&&ask>bid ? (bid+ask)/2 : close;
-      if(isFinite(p) && p>0){
-        GOLD_SPOT_CACHE={at:Date.now(),price:+p.toFixed(2),source:tid,
-          bid:isFinite(bid)&&bid>0?+bid.toFixed(2):null, ask:isFinite(ask)&&ask>0?+ask.toFixed(2):null};
-        // Any quote read also feeds the live price line, so the panel never shows a
-        // placeholder while a real price is already known.
-        if(typeof GOLD_TICK!=='undefined') GOLD_TICK={price:GOLD_SPOT_CACHE.price, at:GOLD_SPOT_CACHE.at,
-          source:tid, bid:GOLD_SPOT_CACHE.bid, ask:GOLD_SPOT_CACHE.ask, stream:false,
-          spread:(GOLD_SPOT_CACHE.bid&&GOLD_SPOT_CACHE.ask)?+((GOLD_SPOT_CACHE.ask-GOLD_SPOT_CACHE.bid)*(p>1000?100:10000)).toFixed(0):null};
-        return GOLD_SPOT_CACHE;
-      }
+      if(isFinite(p) && p>0) quotes.push({id:tid, price:+p.toFixed(2),
+        bid:isFinite(bid)&&bid>0?+bid.toFixed(2):null, ask:isFinite(ask)&&ask>0?+ask.toFixed(2):null});
     }
-    return null;
+    if(!quotes.length) return null;
+    const sorted=quotes.map(q=>q.price).sort((a,b)=>a-b);
+    const median=sorted[Math.floor((sorted.length-1)/2)];
+    let pick=quotes[0];
+    for(const q of quotes) if(Math.abs(q.price-median)<Math.abs(pick.price-median)) pick=q;
+    const deviation=sorted.length>=2?+(((sorted[sorted.length-1]-sorted[0])/median)*100).toFixed(3):null;
+    const agree=deviation==null?null:deviation<=GOLD_AGREE_PCT;
+    GOLD_SPOT_CACHE={at:Date.now(),price:pick.price,source:pick.id,
+      bid:pick.bid,ask:pick.ask,sources:quotes,deviation_pct:deviation,agree};
+    // Any quote read also feeds the live price line, so the panel never shows a
+    // placeholder while a real price is already known.
+    if(typeof GOLD_TICK!=='undefined') GOLD_TICK={price:GOLD_SPOT_CACHE.price, at:GOLD_SPOT_CACHE.at,
+      source:pick.id, bid:GOLD_SPOT_CACHE.bid, ask:GOLD_SPOT_CACHE.ask, stream:false,
+      sources:quotes, deviation_pct:deviation, agree,
+      spread:(GOLD_SPOT_CACHE.bid&&GOLD_SPOT_CACHE.ask)?+((GOLD_SPOT_CACHE.ask-GOLD_SPOT_CACHE.bid)*(pick.price>1000?100:10000)).toFixed(0):null};
+    return GOLD_SPOT_CACHE;
   }catch(e){ return null; }
   finally{ if(timer) clearTimeout(timer); }
 }
@@ -619,12 +631,15 @@ async function fetchGoldSpot(){
 // One live layer on top of the dealer quote: the page re-reads the broker quote every
 // few seconds (bid/ask included) instead of trusting a socket that can go silent.
 // Everything here is cloud-only — no computer needs to be running.
-var GOLD_TICK = {price:null, at:0, source:null, bid:null, ask:null, stream:false, spread:null};
+var GOLD_TICK = {price:null, at:0, source:null, bid:null, ask:null, stream:false, spread:null,
+  sources:null, deviation_pct:null, agree:null};
 async function refreshGoldTick(){
   const q = await fetchGoldDealer();
   if(!q || !q.price) return null;
   GOLD_TICK = {price:q.price, at:q.at||Date.now(), source:q.source,
     bid:q.bid||null, ask:q.ask||null, stream:false,
+    sources:q.sources||null, deviation_pct:q.deviation_pct==null?null:q.deviation_pct,
+    agree:q.agree===undefined?null:q.agree,
     spread:(q.bid&&q.ask)?+((q.ask-q.bid)*(q.price>1000?100:10000)).toFixed(0):null};
   GOLD_SPOT_SOURCE = q.source;
   return q;

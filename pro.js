@@ -418,6 +418,7 @@ function renderTickLine(){
   if(t&&t.spread) parts.push('<span class="tk-ba">سبريد '+esc(t.spread)+'</span>');
   const src=(typeof GOLD_SPOT_SOURCE!=='undefined'&&GOLD_SPOT_SOURCE)?GOLD_SPOT_SOURCE:null;
   if(src) parts.push('<span class="tk-ba">'+esc(String(src).replace(/_/g,' '))+'</span>');
+  if(t&&t.agree===false) parts.push('<span class="tk-ba tk-warn">⚠ المصادر مختلفة '+esc(fmt(t.deviation_pct))+'%</span>');
   if(age!==null) parts.push('<span class="tk-age"><i class="tk-dot'+(age<=5?' on':'')+'"></i>'
     +(age<2?'دلوقتي':age+'ث')+'</span>');
   box.innerHTML=parts.join('');
@@ -967,6 +968,37 @@ function journalDrop(id){
   const items=journalLoad().filter(i=>i.id!==id);
   journalSave(items); journalRender();
 }
+/* ---------- data guard: no level is quoted on an unverifiable price ---------- */
+const DATA_MAX_PRICE_AGE=10*60*1000;   // a dealer quote older than 10 min is not live
+const DATA_MAX_BASIS_PCT=2;            // broker spot vs PAXG candles must be sane
+function dataGuard(live, tick, candles, tf){
+  if(live==null)
+    return {block:true,msg:'مش قادر أجيب سعر البروكر دلوقتي — مفيش توصية على سعر مش مؤكد.'};
+  if(tick && tick.at && Date.now()-tick.at>DATA_MAX_PRICE_AGE)
+    return {block:true,msg:'آخر سعر بروكر أقدم من ١٠ دقايق — التحليل متوقف لحد ما يتحدّث.'};
+  if(tick && tick.agree===false)
+    return {block:true,msg:'مصادر السعر مش متطابقة ('+fmt(tick.deviation_pct)+'% فرق بين '+
+      ((tick.sources&&tick.sources.length)||2)+' مصادر) — مفيش توصية على بيانات متناقضة.'};
+  const last=(candles&&candles.length)?candles[candles.length-1]:null;
+  if(last && tf){
+    const tfMin=TF_MIN[tf]||60;
+    const ageMin=(Date.now()-last.t*1000)/60000;
+    let open=true;
+    try{ open=MarketSession.sessionStateAt(Date.now()); }catch(e){}
+    if(open && ageMin>tfMin*2+10)
+      return {block:true,msg:'شموع '+tf+' متأخرة (~'+Math.round(ageMin)+' دقيقة) — التحليل متوقف.'};
+    const basis=Math.abs(live/last.c-1)*100;
+    if(isFinite(basis) && basis>DATA_MAX_BASIS_PCT)
+      return {block:true,msg:'سعر البروكر بعيد '+basis.toFixed(1)+'% عن شموع السوق — في حاجة غلط في البيانات.'};
+  }
+  return {block:false};
+}
+function dataBlockTrade(t,msg){
+  t.side='WAIT';
+  t.entry=null; t.stop=null; t.tp=null; t.kind='none'; t.ready=false;
+  t.dataBlock=true; t.dataMsg=msg;
+  return t;
+}
 function journalAdd(d){
   const sym=proEl('proSymbol')?.value||'XAUUSD';
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
@@ -1147,7 +1179,9 @@ function renderTradeSimple(t){
   const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
   const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
   if(t.entry==null){
-    const blockMsg=t.strictBlock
+    const blockMsg=t.dataBlock
+      ? (t.dataMsg||'بيانات السوق مش مؤكدة — مفيش توصية.')
+      : t.strictBlock
       ? 'فلتر SMC الصارم: اتجاه '+(t.blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+esc(t.smcTrend||'—')+') — مفيش توصية.'
       : null;
     out.innerHTML='<div class="simple-hero"><div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
@@ -1156,7 +1190,8 @@ function renderTradeSimple(t){
         : (t.gatePass===false
           ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
           : 'لا توجد إشارة دلوقتي — انتظر.'))+'</p>'+
-      (!t.strictBlock&&t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
+      (t.dataBlock?'<button class="rec-gen-btn" onclick="runHealth()">افحص البيانات</button>':'')+
+      (!t.strictBlock&&!t.dataBlock&&t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
       (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
       (t.strictBlock?'<p class="muted tiny">تقدر توقف الفلتر من «SMC صارم» في الشريط العلوي.</p>':'')+
       '</div>';
@@ -1206,7 +1241,9 @@ function renderTrade(t){
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
     :'<b class="rec-merge bad">مرفوض ⛔ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'):'—']);
   if(t.entry==null){
-    if(t.strictBlock){
+    if(t.dataBlock){
+      rows.push(['فحص البيانات','<b class="rec-merge bad">متوقف</b>']);
+    }else if(t.strictBlock){
       rows.push(['فلتر SMC','<b class="rec-merge part">صارم — رفض الإشارة</b>']);
       rows.push(['اتجاه القواعد','<b class="rec-dir '+(t.blockedSide==='BUY'?'buy':'sell')+'">'+esc(t.blockedSide==='BUY'?'شراء':'بيع')+'</b>']);
       rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
@@ -1216,7 +1253,10 @@ function renderTrade(t){
       rows.push(['شرط الدخول',esc(t.nextLevel?(('السعر يلمس '+fmt(t.nextLevel)+' فيتكسّر RSI خط 50')):'—')]);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     }
-     const noSetup = t.strictBlock
+     const noSetup = t.dataBlock
+       ? '<div class="nosetup"><b>التحليل متوقف لحماية القرار</b> — '+esc(t.dataMsg||'بيانات السوق مش مؤكدة')+'. '+
+         '<button onclick="runHealth()">افحص البيانات</button></div>'
+       : t.strictBlock
        ? '<div class="nosetup"><b>فلتر SMC الصارم رفض الإشارة</b> — اتجاه القواعد ('+
          esc(t.blockedSide==='BUY'?'شراء':'بيع')+') مش متوافق مع SMC ('+esc(t.smcTrend||'—')+').<br>'+
          'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
@@ -1346,7 +1386,19 @@ async function proRecommend(){
     if(symbol==='XAUUSD'&&typeof refreshGoldTick==='function'){
       try{ const q=await refreshGoldTick(); if(q&&q.price) live=q.price; }catch(e){}
     }
-    if(live==null && typeof GOLD_TICK!=='undefined' && GOLD_TICK.price) live=GOLD_TICK.price;
+    if(symbol==='XAUUSD' && live==null && typeof GOLD_TICK!=='undefined' && GOLD_TICK.price) live=GOLD_TICK.price;
+    // A price we cannot verify (missing / stale / feeds disagree) stops the whole run
+    // before any network call or journal write. The guard is gold-only: other symbols
+    // have no dealer quote and must never borrow the gold price.
+    const tickNow=(typeof GOLD_TICK!=='undefined')?GOLD_TICK:null;
+    if(symbol==='XAUUSD'){
+      const guard0=dataGuard(live,tickNow,null,null);
+      if(guard0.block){
+        renderTrade(dataBlockTrade({tf,side:'WAIT',entry:null,gatePass:null},guard0.msg));
+        err(guard0.msg);
+        return;
+      }
+    }
     // 2) Fresh candles: drop the short cache so the analysis is on today's bars, not an
     //    old copy. The whole mode is fetched at once and every frame is judged by its own
     //    studied profile, so a refused frame can never borrow a passing one.
@@ -1387,6 +1439,17 @@ async function proRecommend(){
     draft.scan=usable.map(function(f){ const g=frames[f].gate;
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ');
     if(pick!==tf) draft.fallbackFrom=tf;
+    // Candles and the broker spot must describe the same market before the plan card
+    // is refreshed or anything is written to the journal.
+    if(symbol==='XAUUSD'){
+      const guard1=dataGuard(live,tickNow,candles,pick);
+      if(guard1.block){
+        dataBlockTrade(draft,guard1.msg);
+        renderTrade(draft);
+        err(guard1.msg);
+        return;
+      }
+    }
     // The plan card belongs to the frame the user picked. Only when the trade is built on
     // that same frame do we refresh its shared candles; an alternative frame is shown on
     // its own inside the trade card, never as if it were the selected frame's plan.
@@ -1814,13 +1877,20 @@ async function runHealth(){
     const age=Math.round((now-tick.at)/1000);
     healthRow(rows,'السعر',fmt(tick.price)+' $ · '+(tick.source||'—')+' · '+age+'ث',age<=120?'ok':age<=600?'warn':'bad');
   }else healthRow(rows,'السعر','مش متاح','bad');
+  if(tick&&tick.sources&&tick.sources.length>1){
+    const dev=tick.deviation_pct;
+    healthRow(rows,'تطابق المصادر',tick.sources.length+' مصادر · أقصى فرق '+(dev==null?'—':dev+'%'),
+      tick.agree===false?'bad':(tick.agree===true?'ok':'warn'));
+  }else healthRow(rows,'تطابق المصادر','مصدر واحد — مش متأكد','warn');
   const tf=proEl('proInterval')?.value||'H4';
   try{
     const got=await gateCandles('XAUUSD',tf), cs=got.candles||[], last=cs.length?cs[cs.length-1]:null;
     const age=last?Math.round((now-last.t*1000)/60000):null;
-    const maxAge=(TF_MIN[tf]||60)*4;
-    healthRow(rows,'الشموع',cs.length+' شمعة · آخر إغلاق '+(age==null?'—':age+'د')+' · '+got.source,
-      cs.length>=100&&age!=null&&age<maxAge?'ok':cs.length>=100?'warn':'bad');
+    const maxAge=(TF_MIN[tf]||60)*2+10;
+    let open=true; try{ open=MarketSession.sessionStateAt(Date.now()); }catch(e){}
+    const stale=open&&age!=null&&age>maxAge;
+    healthRow(rows,'الشموع',cs.length+' شمعة · آخر شمعة '+(age==null?'—':age+'د')+' · '+got.source,
+      cs.length>=100&&!stale?'ok':cs.length>=100?'warn':'bad');
   }catch(e){ healthRow(rows,'الشموع','فشل التحميل: '+((e&&e.message)||e),'bad'); }
   try{
     const g=await ensureGate();

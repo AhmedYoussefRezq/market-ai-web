@@ -225,6 +225,7 @@ body.simple .toolbar label:nth-child(3){display:none}
 .tk-chip{font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
 .tk-chip.live{color:var(--green);border-color:rgba(43,217,168,.4);background:var(--green-soft)}
 .tk-ba{font-size:11px;color:var(--muted)}
+.tk-ba.tk-warn{color:var(--red)}
 .tk-age{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted);margin-inline-start:auto}
 .tk-dot{width:7px;height:7px;border-radius:50%;background:var(--line2);display:inline-block}
 .tk-dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(43,217,168,.18)}
