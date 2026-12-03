@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+/* Journal logic checks — the measurement the app is judged by, tested without a browser.
+   Run: node scripts/verify_journal.js */
+'use strict';
+const path = require('path');
+const JL = require(path.join(__dirname, '..', 'journal_logic.js'));
+
+let pass = 0, fail = 0;
+const problems = [];
+function ok(name, cond, detail) {
+  if (cond) { pass++; return; }
+  fail++; problems.push(name + (detail ? (' → ' + detail) : ''));
+}
+function eq(name, got, want) {
+  ok(name, JSON.stringify(got) === JSON.stringify(want), 'got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want));
+}
+function near(name, got, want, tol) {
+  const okv = Math.abs(got - want) <= (tol == null ? 1e-9 : tol);
+  ok(name, okv, 'got ' + got + ' want ' + want);
+}
+
+const EXPIRE = { M15: 3, M30: 3, H1: 3, H4: 3, D1: 3 };
+function trade(o) {
+  return Object.assign({ id: 'x', tf: 'D1', side: 'BUY', entry: 100, stop: 95, tp: 110, rr: 2,
+    lots: 0.01, riskAt: 10, bf: 1, barT: 1, lastBarT: 1, entered: false, status: 'pending',
+    r: null, pnl: null, closedAt: null }, o || {});
+}
+const bar = (t, h, l) => ({ t, h, l, c: (h + l) / 2 });
+
+/* ---------- 1) judging a trade on closed bars ---------- */
+{
+  const it = trade();
+  const ch = JL.judgeStep(it, [bar(2, 112, 99)], EXPIRE);
+  ok('win is detected', ch && it.status === 'win' && it.r === 2, it.status + '/' + it.r);
+  ok('win records the close', it.closedAt === 2);
+  ok('win records money', it.pnl === 20, String(it.pnl));
+}
+{
+  // A bar that hits both the stop and the target must count as a loss.
+  const it = trade();
+  JL.judgeStep(it, [bar(2, 115, 90)], EXPIRE);
+  ok('stop wins a bar that hits both', it.status === 'loss' && it.r === -1, it.status);
+}
+{
+  const it = trade({ entered: true, status: 'open' });
+  JL.judgeStep(it, [bar(2, 102, 96)], EXPIRE);
+  ok('open trade with no touch stays open', it.status === 'open' && it.r === null);
+}
+{
+  // Pending never touched: no entry, no result, but the cursor moves.
+  const it = trade();
+  const ch = JL.judgeStep(it, [bar(2, 99.5, 98)], EXPIRE);
+  ok('untouched pending stays pending', ch && it.status === 'pending' && it.entered === false);
+  ok('untouched pending moves the cursor', it.lastBarT === 2, String(it.lastBarT));
+}
+{
+  const it = trade();
+  JL.judgeStep(it, [bar(2, 99.5, 98), bar(3, 99.5, 98), bar(4, 99.5, 98)], EXPIRE);
+  ok('pending expires after its bars', it.status === 'expired' && it.r === 0, it.status);
+}
+{
+  // Old bars are already accounted for and must not be replayed.
+  const it = trade({ lastBarT: 5 });
+  const ch = JL.judgeStep(it, [bar(2, 112, 99)], EXPIRE);
+  ok('bars at or before the cursor are ignored', ch === false && it.status === 'pending');
+}
+{
+  // A dealer quote shifts the bars, not the levels.
+  const it = trade({ bf: 1.5, entry: 150, stop: 140, tp: 170 });
+  JL.judgeStep(it, [bar(2, 101, 99)], EXPIRE);
+  ok('basis shift moves the bars', it.entered === true, 'entered=' + it.entered);
+}
+{
+  const it = trade({ side: 'SELL', entry: 100, stop: 105, tp: 90 });
+  JL.judgeStep(it, [bar(2, 101, 89)], EXPIRE);
+  ok('sell target is detected', it.status === 'win' && it.r === 2, it.status);
+}
+{
+  const it = trade({ side: 'SELL', entry: 100, stop: 105, tp: 90 });
+  JL.judgeStep(it, [bar(2, 106, 99)], EXPIRE);
+  ok('sell stop is detected', it.status === 'loss' && it.r === -1, it.status);
+}
+{
+  const it = trade();
+  ok('no bars means no change', JL.judgeStep(it, [], EXPIRE) === false && it.status === 'pending');
+}
+
+/* ---------- 2) where the levels came from ---------- */
+{
+  const d = { side: 'BUY', entry: 100, stop: 95, tp: 110 };
+  eq('same object is rules', JL.aiLevelSource(d, d), 'rules');
+  eq('identical copy is accepted', JL.aiLevelSource(d, Object.assign({}, d)), 'ai_accept');
+  eq('changed entry is an adjustment',
+    JL.aiLevelSource(d, Object.assign({}, d, { entry: 100.5 })), 'ai_adjust');
+  eq('turned side is an adjustment',
+    JL.aiLevelSource(d, Object.assign({}, d, { side: 'SELL' })), 'ai_adjust');
+  eq('no rules level means the AI supplied it',
+    JL.aiLevelSource({ side: 'BUY', entry: null }, { entry: 100, stop: 95, tp: 110, side: 'BUY' }), 'ai_adjust');
+  eq('AI without levels leaves it to rules',
+    JL.aiLevelSource(d, { entry: null, side: 'BUY' }), 'rules');
+}
+
+/* ---------- 3) costs ---------- */
+const C = { spread: 0.3, commission: 0 };
+{
+  near('spread on one ounce', JL.costR({ lots: 0.01, riskAt: 10 }, C), 0.03, 1e-9);
+  near('spread scales with lots', JL.costR({ lots: 0.1, riskAt: 10 }, C), 0.3, 1e-9);
+  near('commission is flat',
+    JL.costR({ lots: 0.01, riskAt: 10 }, { spread: 0.3, commission: 1 }), 0.13, 1e-9);
+  eq('zero config costs nothing', JL.costR({ lots: 0.01, riskAt: 10 }, { spread: 0, commission: 0 }), 0);
+  eq('a trade without risk costs nothing', JL.costR({ lots: 0.01, riskAt: 0 }, C), 0);
+  ok('costs are capped at 1R', JL.costR({ lots: 5, riskAt: 10 }, C) === 1);
+}
+
+/* ---------- 4) net result and badge status ---------- */
+{
+  const w = { r: 2, status: 'win', lots: 0.01, riskAt: 10 };
+  eq('a clear win stays a win', JL.netStatus(w, C), { r: 1.97, status: 'win' });
+  const thin = { r: 0.05, status: 'win', lots: 0.01, riskAt: 10 };
+  eq('a win eaten by costs becomes a loss', JL.netStatus(thin, C), { r: 0.02, status: 'win' });
+  const eaten = { r: 0.02, status: 'win', lots: 0.01, riskAt: 10 };
+  eq('a win smaller than the spread flips', JL.netStatus(eaten, C), { r: -0.01, status: 'loss' });
+  eq('a loss stays a loss',
+    JL.netStatus({ r: -1, status: 'loss', lots: 0.01, riskAt: 10 }, C), { r: -1.03, status: 'loss' });
+  eq('an open trade has no net yet',
+    JL.netStatus({ r: null, status: 'open', lots: 0.01, riskAt: 10 }, C), { r: null, status: 'open' });
+  eq('break-even keeps its status',
+    JL.netStatus({ r: 0, status: 'expired', lots: 0.01, riskAt: 10 }, { spread: 0, commission: 0 }),
+    { r: 0, status: 'expired' });
+}
+
+/* ---------- 5) group numbers ---------- */
+{
+  const g = [{ r: 2, status: 'win', lots: 0.01, riskAt: 10 },
+             { r: -1, status: 'loss', lots: 0.01, riskAt: 10 }];
+  const zero = { spread: 0, commission: 0 };
+  eq('gross group', JL.group(g, zero), { n: 2, wins: 1, rate: 50, pf: 2, net: 1 });
+  eq('group after costs', JL.group(g, C), { n: 2, wins: 1, rate: 50, pf: 1.91, net: 0.94 });
+  eq('all winners read as infinity',
+    JL.group([{ r: 2, status: 'win', lots: 0.01, riskAt: 10 }], zero).pf, Infinity);
+  eq('empty group', JL.group([], zero), { n: 0, wins: 0, rate: 0, pf: 0, net: 0 });
+}
+
+console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
+if (fail) {
+  console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');
+  problems.forEach(p => console.log('  - ' + p));
+  process.exit(1);
+}

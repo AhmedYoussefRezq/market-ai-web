@@ -680,7 +680,6 @@ function riskBlockTrade(t,why){
   t.riskBlock=true;
   t.riskMsg=why||((t.overRisk&&t.wantPct)?('أقل حجم ('+((t.lots||0)).toFixed(2)+' لوت) بيخاطر '+fmt(t.riskAt)+
     '$ = '+fmt(t.riskPct)+'% من حسابك، مش '+fmt(t.wantPct)+'% — محتاج رأس مال '+fmt(t.needBal)+'$ على الأقل.'):'');
-  t.riskSide=t.side;
   t.side='WAIT'; t.entry=null; t.stop=null; t.tp=null; t.kind='none'; t.ready=false;
   return t;
 }
@@ -1053,31 +1052,7 @@ function journalAdd(d){
     r:null,pnl:null,closedAt:null,lastBarT:barT};
   items.unshift(it); journalSave(items); journalRender(); autoBackup(); return it;
 }
-function journalJudge(it,bars){
-  if(!bars||!bars.length) return false;
-  const bf=(isFinite(it.bf)&&it.bf>0)?it.bf:1;
-  let changed=false, seen=0;
-  for(const b of bars){
-    if(!b || !(b.t>(it.lastBarT||it.barT))) continue;
-    seen++;
-    const hi=b.h*bf, lo=b.l*bf;
-    if(!it.entered){
-      const touch=(it.side==='BUY')?hi>=it.entry:lo<=it.entry;
-      if(!touch){ it.lastBarT=b.t; changed=true; continue; }
-      it.entered=true; it.status='open'; it.enteredAt=b.t;
-    }
-    // Stop is checked first: when one bar hits both, the honest result is a loss.
-    const stopHit=(it.side==='BUY')?lo<=it.stop:hi>=it.stop;
-    const tpHit=(it.side==='BUY')?hi>=it.tp:lo<=it.tp;
-    if(stopHit){ it.status='loss'; it.r=-1; it.pnl=-(it.riskAt||0); it.closedAt=b.t; changed=true; break; }
-    if(tpHit){ it.status='win'; it.r=+(it.rr||2); it.pnl=(it.rr||2)*(it.riskAt||0); it.closedAt=b.t; changed=true; break; }
-    it.lastBarT=b.t; changed=true;
-  }
-  if(!it.entered && it.status==='pending' && seen>=(JOURNAL_EXPIRE[it.tf]||24)){
-    it.status='expired'; it.r=0; it.closedAt=it.lastBarT||it.barT; changed=true;
-  }
-  return changed;
-}
+function journalJudge(it,bars){ return JL.judgeStep(it,bars,JOURNAL_EXPIRE); }
 async function journalRefresh(){
   const items=journalLoad();
   if(!items.length){ journalRender(); return; }
@@ -1108,16 +1083,12 @@ function costCfg(){
   try{
     const c=JSON.parse(localStorage.getItem(COST_KEY)||'null');
     const src=(c&&typeof c==='object')?c:COST_DEFAULT;
-    return {spread:Math.max(0,+src.spread||0),commission:Math.max(0,+src.commission||0),set:!!(c&&typeof c==='object')};
-  }catch(e){ return Object.assign({set:false},COST_DEFAULT); }
+    return {spread:Math.max(0,+src.spread||0),commission:Math.max(0,+src.commission||0)};
+  }catch(e){ return Object.assign({},COST_DEFAULT); }
 }
 // One round turn per trade: spread on every ounce of the position plus a flat commission,
 // expressed in R so it can be taken off the result of each closed trade.
-function tradeCostR(it){
-  const c=costCfg(), oz=Math.abs(+it.lots||0)*100, risk=+it.riskAt||0;
-  if(!risk||!(c.spread||c.commission)) return 0;
-  return Math.min(1,+((c.spread*oz+c.commission)/risk).toFixed(3));
-}
+function tradeCostR(it){ return JL.costR(it,costCfg()); }
 function setCosts(){
   const s=proEl('costSpread'), k=proEl('costCommission');
   const v={spread:Math.max(0,+((s&&s.value)||0)),commission:Math.max(0,+((k&&k.value)||0))};
@@ -1147,13 +1118,7 @@ function journalRender(){
   // The only question that matters about the AI: do its levels beat the rules on the
   // trades that actually closed? Small samples are labelled as such, never compared as if
   // they were proof.
-  const grp=function(list){
-    const w=list.filter(i=>netOf(i)>0).length;
-    const gw=list.filter(i=>netOf(i)>0).reduce((a,i)=>a+netOf(i),0);
-    const gl=Math.abs(list.filter(i=>netOf(i)<0).reduce((a,i)=>a+netOf(i),0));
-    return {n:list.length,wins:w,rate:list.length?Math.round(w/list.length*100):0,
-      pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0)};
-  };
+  const grp=list=>JL.group(list,cost);
   const pfS=function(v){ return v==null?'—':(isFinite(v)?v.toFixed(2):'∞'); };
   const isAi=s=>s==='ai'||s==='ai_adjust'||s==='ai_accept';
   const gAdj=grp(done.filter(i=>i.source==='ai_adjust')),
@@ -1198,15 +1163,16 @@ function journalRender(){
     chip.textContent=total?('سجل: '+wins+'/'+total+' ('+rate+'%) · PF '+pfTxt):'سجل: —';
   }
   box.innerHTML=items.slice(0,12).map(i=>{
-    const cls=/^(win|loss|expired|pending|open)$/.test(i.status)?i.status:'open';
+    const nt=JL.netStatus(i,cost), rv=nt.r;
+    const cls=/^(win|loss|expired|pending|open)$/.test(nt.status)?nt.status:'open';
     const when=new Date(i.at).toLocaleString('ar-EG',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
     const lv=(isFinite(i.entry)?fmt(i.entry):'—')+' / '+fmt(i.stop)+' / '+fmt(i.tp);
-    const cr=tradeCostR(i), rv=(i.r==null)?null:(+i.r-cr);
+    const cr=tradeCostR(i);
     return '<div class="jrow"><span class="jtime">'+esc(when)+'</span><span class="jlevels">'+
       esc(i.tf+' · '+i.side+' · '+lv)+(i.pnl!=null?(' · '+(i.pnl>0?'+':'')+fmt(i.pnl)+'$'):'')+
       (i.source?(' · '+esc(jsrcLabel(i.source))):'')+(i.frameConflict?' ⚠️ تعارض':'')+
       (isFinite(i.riskPct)?(' · مخاطرة '+fmt(i.riskPct)+'%'):'')+(cr>0?(' · تكلفة '+fmt(cr)+'R'):'')+
-      '</span><span class="jbadge '+cls+'">'+esc(jstatus(i.status))+(rv!=null&&rv!==0?' '+fmt(rv)+'R':'')+'</span></div>';
+      '</span><span class="jbadge '+cls+'">'+esc(jstatus(nt.status))+(rv!=null&&rv!==0?' '+fmt(rv)+'R':'')+'</span></div>';
   }).join('');
 }
 function journalExport(){
@@ -1729,7 +1695,6 @@ async function proRecommend(){
     // wins over a "better" one that does not; the card still names what was skipped.
     const ranked=drafts.slice().sort(byPf);
     const fits=d=>!(d.entry!=null&&d.overRisk);
-    const riskSkipped=ranked.filter(d=>d.entry!=null&&d.overRisk).map(d=>d.tf);
     const draft=ranked.filter(d=>d.entry!=null&&fits(d))[0]||ranked.filter(fits)[0]||ranked[0];
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
@@ -1860,13 +1825,9 @@ async function aiReview(draft, o){
       ai._model=model; ai.symbol=symbol; ai.tf=pick;
       // AI is the generator now: build an executable trade from its levels, validated.
       let final=aiToTrade(ai,draft,live) || draft;
-      // An AI that echoes the rules' levels adds no numbers, only an opinion: keeping it in
-      // the same bucket as a real adjustment makes the journal overstate what the model did.
-      const kept = draft.entry!=null && final.entry!=null && final.side===draft.side
-        && Math.abs(final.entry-draft.entry)<0.005
-        && Math.abs(final.stop-draft.stop)<0.005
-        && Math.abs(final.tp-draft.tp)<0.005;
-      final.source = (final===draft) ? 'rules' : (kept?'ai_accept':'ai_adjust');
+      // An AI that echoes the rules' levels adds no numbers, only an opinion. The rule lives
+      // in journal_logic.js so it can be tested outside the browser.
+      final.source = JL.aiLevelSource(draft, final);
       // The model's own levels can need a lot the plan cannot afford: rejected on risk, and
       // the rules trade (when there is one) keeps the card.
       if(final.source!=='rules' && final.entry!=null && final.overRisk){
