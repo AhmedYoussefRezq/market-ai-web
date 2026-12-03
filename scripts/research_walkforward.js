@@ -18,6 +18,7 @@ const ROOT = path.join(__dirname, '..');
 const { marketBars } = require(path.join(ROOT, 'session.js'));
 const S = require(path.join(ROOT, 'strategy.js'));
 const SMC = require(path.join(ROOT, 'smc.js'));
+const JL = require(path.join(ROOT, 'journal_logic.js'));
 const { candles: historyBars } = require(path.join(ROOT, 'history.js'));
 
 const HIST = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/history/XAUUSD.json'), 'utf8'));
@@ -179,7 +180,14 @@ function main() {
     const h2 = S.stratStats(base.trades.slice(half));
     lines.push(`  holdout: first-half PF ${h1.profit_factor} (${h1.trades}t) | second-half PF ${h2.profit_factor} (${h2.trades}t)`);
 
-    const cfgOut = { tf: cfg.tf, profile: cfg.profile, bars: bars.length, baseline: { stats: b, years: baseYears, mc, holdout: { first: h1, second: h2 } }, variants: [] };
+    // Consecutive slices with the app's own functions, so the report and the panel cannot
+    // disagree about what a slice scored.
+    const wfSegs = JL.wfSplit(base.trades, 3, {}, { minTrades: 10, minPF: MIN_PF });
+    const wfV = JL.wfVerdict(wfSegs, { minTrades: 10 });
+    lines.push(`  slices: ${wfSegs.map(s => `${s.n}t PF${s.pf}`).join(' · ')} → ${wfV.level} (${wfV.passed}/${wfV.total})`);
+
+    const cfgOut = { tf: cfg.tf, profile: cfg.profile, bars: bars.length, baseline: { stats: b, years: baseYears, mc,
+      holdout: { first: h1, second: h2 }, walkforward: { slices: wfSegs, verdict: wfV } }, variants: [] };
 
     const variants = [
       ['smc_trend', d => makeSmcFilter('smc_trend', 200, d)],

@@ -99,6 +99,43 @@
     });
   }
 
+  // Two halves can look healthy while the thirds will not, because each half averages over
+  // a stretch that the strategy was lucky in. Consecutive time slices, scored separately,
+  // are the check that says whether the split was enough to judge the gate.
+  function wfSplit(trades, k, cfg, opts){
+    const o=opts||{}, parts=Math.max(2, Math.floor(+k||3));
+    const list=(trades||[]).filter(function(t){ return t && isFinite(+t.t); })
+      .sort(function(a,b){ return +a.t - +b.t; });
+    if(!list.length) return [];
+    const minN=o.minTrades||10, minPF=o.minPF==null?1.2:o.minPF;
+    const size=Math.ceil(list.length/parts), out=[];
+    for(let i=0;i<list.length;i+=size){
+      const seg=list.slice(i,i+size), g=netPf(seg,cfg,{riskUsd:o.riskUsd});
+      out.push({i:out.length, from:seg[0].t, to:seg[seg.length-1].t,
+        n:g.n, wins:g.wins, rate:g.rate, pf:g.pf, net:g.net,
+        pass:(g.n>=minN)?(g.pf===Infinity||(isFinite(g.pf)&&g.pf>=minPF)):null});
+    }
+    return out;
+  }
+
+  function wfVerdict(segs, opts){
+    const o=opts||{}, list=segs||[], minN=o.minTrades||10;
+    const usable=list.filter(function(s){ return s && s.n>=minN; });
+    const pfs=usable.map(function(s){ return (isFinite(+s.pf)?(+s.pf).toFixed(2):'∞'); });
+    if(usable.length<2) return {level:'sample', passed:0, total:usable.length, worst:null, pfs:pfs,
+      note:'شريحة واحدة مش كفاية — النصّين مش كافيين لتقييم البوابة.'};
+    const passed=usable.filter(function(s){ return s.pass===true; }).length;
+    const low=Math.min.apply(null, usable.map(function(s){ return isFinite(+s.pf)?+s.pf:0; }));
+    const worst=isFinite(low)?+low.toFixed(2):null, worstTxt=worst==null?'∞':worst.toFixed(2);
+    const note=passed===usable.length
+      ? 'البوابة عدّت '+passed+'/'+usable.length+' شرائح متتالية (أضعف شريحة PF '+worstTxt+').'
+      : (passed===0
+        ? 'البوابة فشلت في كل الشرائح ('+usable.length+') — أضعف شريحة PF '+worstTxt+'.'
+        : 'البوابة عدّت في '+passed+' من '+usable.length+' شرائح بس (أضعف شريحة PF '+worstTxt+') — النصّين كانوا بيخبّوا عدم الاستقرار.');
+    return {level:passed===usable.length?'ok':(passed===0?'fail':'mixed'),
+      passed:passed, total:usable.length, worst:worst, pfs:pfs, note:note};
+  }
+
   function oosVerdict(m, opts){
     const o=opts||{}, minN=o.minTrades||20, minPF=o.minPF==null?1.2:o.minPF;
     const decay=o.decay==null?0.6:o.decay;
@@ -369,5 +406,6 @@
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
-    refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf, oosTrades, oosVerdict};
+    refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf, oosTrades, oosVerdict,
+    wfSplit, wfVerdict};
 });

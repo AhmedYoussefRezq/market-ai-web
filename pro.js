@@ -503,6 +503,10 @@ function gateFromCandles(cs,symbol,tf,source,prof){
   const late=JL.netPf(JL.oosTrades(trades,cut,true),gc.cost,{riskUsd:gc.riskUsd});
   const oos=Object.assign({cut:cut,isPf:early.pf,isN:early.n,oosPf:late.pf,oosN:late.n},
     JL.oosVerdict({isPf:early.pf,isN:early.n,oosPf:late.pf,oosN:late.n},{minTrades:20,minPF:STRAT.minPF}));
+  // Three consecutive slices, each judged alone: the halves can agree and still hide a
+  // stretch where the rule did not work.
+  const wfSegs=JL.wfSplit(trades,3,gc.cost,{minTrades:10,minPF:STRAT.minPF,riskUsd:gc.riskUsd});
+  oos.wf=Object.assign({segs:wfSegs},JL.wfVerdict(wfSegs,{minTrades:10}));
   OOS[tf]=Object.assign({at:Date.now()},oos);
   return {symbol,tf,prof:key,label:P.label||null,
     pass:g.pass, trades:stats.trades,pf:stats.profit_factor,pfNet:net.pf,pfNetTrades:net.n,oos:oos,
@@ -1204,6 +1208,22 @@ function journalRender(){
             : 'العيّنة خارج النص لسه صغيرة — الحكم مستني صفقات أكتر.'))+'</span></div>')
     : ('<div class="jcmp"><b>البوابة خارج العيّنة (النص التاني من التاريخ)</b><span class="jcmp-note">'+
        esc('لسه ماتحسبتش — أول «توليد» بيحسبه لكل فريم بيتفحص.')+'</span></div>');
+  // The same frame, cut into consecutive slices instead of halves.
+  const wfList=oosList.filter(x=>x.o.wf);
+  const OOS_MARK_WF={ok:'✅',mixed:'⚠️',fail:'⛔',sample:'·'};
+  const wfHtml=wfList.length
+    ? ('<div class="jcmp"><b>البوابة على شرائح متتالية (كل شريحة لوحدها)</b>'+
+       wfList.map(x=>'<div class="jcmp-row'+(x.o.wf.level==='fail'?' warn':'')+'"><span>'+
+         esc(x.tf+' '+OOS_MARK_WF[x.o.wf.level])+'</span><span>'+
+         esc(x.o.wf.passed+'/'+x.o.wf.total+' · PF '+x.o.wf.pfs.join(' · '))+'</span></div>').join('')+
+       '<span class="jcmp-note">'+esc((function(){
+         const bad=wfList.filter(x=>x.o.wf.level==='fail'||x.o.wf.level==='mixed');
+         if(bad.length) return bad.map(x=>x.tf+': '+x.o.wf.note).join(' ');
+         return wfList.some(x=>x.o.wf.level==='ok')
+           ? 'كل الشرائح عدّت — مش شريحة واحدة شايلة الأداء.'
+           : 'الشرائح لسه صغيرة — الحكم مستني صفقات أكتر.';
+       })())+'</span></div>')
+    : '';
   // The confidence gauge on the card only means something if the closed trades agree.
   const cbands=JL.confBands(items,cost,{minTrade:8});
   const cverd=JL.confVerdict(cbands,{minTrade:8});
@@ -1239,7 +1259,7 @@ function journalRender(){
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml+oosHtml+chtml;
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml+oosHtml+wfHtml+chtml;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }

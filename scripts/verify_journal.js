@@ -517,6 +517,62 @@ const C = { spread: 0.3, commission: 0 };
     JL.netPf(late, { spread: 1 }, { riskUsd: 10 }).n, 1);
 }
 
+/* ---------- 16) consecutive slices, each judged alone ---------- */
+{
+  const tr = (i, r) => ({ t: i, r: r, entry: 2400, sl: 2390 });
+  // Deliberately out of order: the split must follow time, not input order.
+  const series = [];
+  for (let i = 0; i < 30; i++) series.push(tr(i, i < 10 ? 2 : -1));
+  series.reverse();
+
+  const segs = JL.wfSplit(series, 3, {}, { minTrades: 10, minPF: 1.2 });
+  eq('three slices are produced', segs.length, 3);
+  eq('every trade lands in exactly one slice', segs.reduce((a, s) => a + s.n, 0), 30);
+  ok('slices are consecutive in time', segs[0].to < segs[1].from && segs[1].to < segs[2].from,
+    segs.map(s => s.from + '-' + s.to).join(' | '));
+  eq('the first slice is all winners', segs[0].pf, Infinity);
+  eq('the last slice is all losers', segs[2].pf, 0);
+  eq('slices carry their own win rate', segs[0].rate, 100);
+
+  const wv = JL.wfVerdict(segs, { minTrades: 10 });
+  eq('a gate that only works early is not ok', wv.level, 'mixed');
+  eq('the passing slices are counted', wv.passed + '/' + wv.total, '1/3');
+  ok('and the verdict says the halves hid it', wv.note.indexOf('بيخبّوا') > 0, wv.note);
+  ok('the weakest slice is quoted', wv.note.indexOf('0.00') > 0, wv.note);
+
+  // All slices pass -> ok, and the note says no single slice carries the result.
+  const allGood = series.map(x => Object.assign({}, x, { r: 2 }));
+  eq('a gate that works in every slice is ok',
+    JL.wfVerdict(JL.wfSplit(allGood, 3, {}, { minTrades: 10 }), { minTrades: 10 }).level, 'ok');
+  eq('an all-win slice counts as a pass, not as infinity trouble',
+    JL.wfSplit(allGood, 3, {}, { minTrades: 10 })[0].pass, true);
+
+  const allBad = series.map(x => Object.assign({}, x, { r: -1 }));
+  const badV = JL.wfVerdict(JL.wfSplit(allBad, 3, {}, { minTrades: 10 }), { minTrades: 10 });
+  eq('a gate that fails everywhere is fail', badV.level, 'fail');
+  ok('and says it failed in all of them', badV.note.indexOf('كل الشرائح') > 0, badV.note);
+
+  // A slice too small to judge is excluded, never counted as a pass.
+  const thin = JL.wfSplit([tr(1, 2), tr(2, 2), tr(3, 2), tr(4, 2)], 3, {}, { minTrades: 10 });
+  ok('a thin slice has no verdict of its own', thin[0].pass === null, String(thin[0].pass));
+  const thinV = JL.wfVerdict(thin, { minTrades: 10 });
+  eq('with no judgeable slice the answer is sample', thinV.level, 'sample');
+  ok('and it says the halves were not enough', thinV.note.indexOf('مش كافيين') > 0, thinV.note);
+
+  eq('an empty backtest has no slices', JL.wfSplit([], 3, {}, {}).length, 0);
+  eq('two slices is the floor', JL.wfSplit(series, 1, {}, { minTrades: 1 }).length, 2);
+
+  // Costs reach the slice numbers, like every other PF in the app.
+  const costed = JL.wfSplit([tr(1, 2), tr(2, -1), tr(3, 2), tr(4, -1)], 2, { spread: 1 }, { minTrades: 1 });
+  ok('slice PF is net of costs', costed[0].pf < 2 && costed[0].pf > 1.5, String(costed[0].pf));
+
+  // The research script and the panel share these functions.
+  const fs = require('fs'), path = require('path');
+  const script = fs.readFileSync(path.join(__dirname, 'research_walkforward.js'), 'utf8');
+  ok('the research script uses the shared slice functions',
+    script.indexOf('JL.wfSplit') > 0 && script.indexOf('JL.wfVerdict') > 0, 'research_walkforward.js');
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');
