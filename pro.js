@@ -1039,7 +1039,7 @@ function journalAdd(d){
     bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
     smcAligned:smcAligned(d.side,smc),smcTrend:smc?smc.trend:null,smcZone:smc&&(smc.premiumDiscount?smc.premiumDiscount.currentZone:null),
     r:null,pnl:null,closedAt:null,lastBarT:barT};
-  items.unshift(it); journalSave(items); journalRender(); return it;
+  items.unshift(it); journalSave(items); journalRender(); autoBackup(); return it;
 }
 function journalJudge(it,bars){
   if(!bars||!bars.length) return false;
@@ -1081,6 +1081,7 @@ async function journalRefresh(){
   });
   if(changed) journalSave(items);
   journalRender();
+  if(changed) autoBackup();
 }
 function jstatus(s){
   return {win:'ربح',loss:'خسارة',expired:'انتهت',pending:'معلّق',open:'مفتوحة'}[s]||s;
@@ -1109,6 +1110,8 @@ function journalRender(){
     '<span>'+esc(done.length+'/30 صفقة مغلقة'+(gateAvg!=null?(' · متوسط PF البوابة وقتها '+gateAvg.toFixed(2)):'')+
     (pf!=null?(' · PF الحقيقي '+pfTxt):'')+
     (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>';
+  const bnote=proEl('backupNote');
+  if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
   const chip=proEl('journalChip');
   if(chip){
@@ -1130,21 +1133,60 @@ function journalExport(){
   const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','gate_pf','ai','status','R','pnl_usd'];
   const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.gatePf,i.ai,i.status,i.r,i.pnl]);
   const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  downloadText('market-ai-journal.csv',csv,'text/csv');
+}
+function downloadText(name,text,type){
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
-  a.download='market-ai-journal.csv'; a.click(); URL.revokeObjectURL(a.href);
+  a.href=URL.createObjectURL(new Blob([text],{type:type||'application/json'}));
+  a.download=name; a.rel='noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); },1000);
 }
 /* ---------- journal backup: a real file, because localStorage can be wiped ---------- */
-function journalBackup(){
+// The copy in localStorage dies with the site's data, so the copy that matters has to
+// leave the browser. Every few days — and only when the journal actually changed since
+// the last one — the app writes the same JSON file the button writes and records when.
+const BACKUP_META_KEY='market-ai-backup-v1', AUTO_BACKUP_DAYS=3;
+function backupMeta(){ try{ return JSON.parse(localStorage.getItem(BACKUP_META_KEY)||'null')||{}; }catch(e){ return {}; } }
+function journalSignature(items){
+  const newest=items[0]||null;
+  const closed=items.reduce(function(a,i){ return Math.max(a,Number(i.closedAt)||0); },0);
+  return [items.length,newest?newest.id:'',closed].join('|');
+}
+function backupStatus(){
+  const items=journalLoad(), meta=backupMeta();
+  if(!items.length) return {due:false,never:false,days:null,meta:meta};
+  const age=meta.at?(Date.now()-meta.at)/86400000:null;
+  const changed=meta.sig!==journalSignature(items);
+  return {due:age==null||(age>=AUTO_BACKUP_DAYS&&changed),never:age==null,days:age,meta:meta};
+}
+function backupNoteText(items){
+  if(!items.length) return 'النسخة التلقائية بتبدأ أول ما يكون فيه توصيات محفوظة.';
+  const st=backupStatus();
+  if(st.never) return 'لسه مفيش نسخة بره المتصفح — زر «نسخة JSON» بينزّل واحدة دلوقتي.';
+  const d=Math.floor(st.days);
+  return 'نسخة تلقائية كل '+AUTO_BACKUP_DAYS+' أيام · آخر نسخة '+(d<=0?'النهاردة':'قبل '+d+' يوم')+
+    (st.meta.count?(' ('+st.meta.count+' صفقة)'):'')+
+    (st.due?' · فيه تغييرات جديدة هتتنزّل في التنزيلات':'');
+}
+function journalBackupPayload(items){
+  return {app:'market-ai-web',kind:'journal-backup',v:1,
+    exportedAt:new Date().toISOString(),count:items.length,items:items};
+}
+function journalBackup(manual){
+  if(manual===undefined) manual=true;
   const items=journalLoad();
-  if(!items.length){ err('السجل فاضي — مفيش حاجة تتصدّر.'); return; }
-  const payload={app:'market-ai-web',kind:'journal-backup',v:1,
-    exportedAt:new Date().toISOString(),count:items.length,items};
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,1)],{type:'application/json'}));
-  a.download='market-ai-journal-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';
-  a.click(); URL.revokeObjectURL(a.href);
-  err('اتصدّر '+items.length+' صفقة — احتفظ بالملف بره المتصفح.');
+  if(!items.length){ if(manual) err('السجل فاضي — مفيش حاجة تتصدّر.'); return false; }
+  const stamp=new Date().toISOString().slice(0,16).replace(/[:T]/g,'-');
+  downloadText('market-ai-journal-'+stamp+'.json',JSON.stringify(journalBackupPayload(items),null,1),'application/json');
+  try{ localStorage.setItem(BACKUP_META_KEY,JSON.stringify({at:Date.now(),sig:journalSignature(items),count:items.length})); }catch(e){}
+  journalRender();
+  err(manual?('اتصدّر '+items.length+' صفقة — احتفظ بالملف بره المتصفح.')
+    :('نسخة تلقائية: '+items.length+' صفقة اتنزّلت في مجلد التنزيلات.'));
+  return true;
+}
+function autoBackup(){
+  try{ return backupStatus().due?journalBackup(false):false; }catch(e){ return false; }
 }
 // Imported rows are rebuilt field by field: no prototype keys, no unknown fields, no
 // strings longer than the UI can render, and no row without real levels.
@@ -1219,8 +1261,8 @@ async function journalImportFile(input){
   if(!added&&!updated){ err(dup?('مفيش جديد — '+dup+' صفقة موجودة بالفعل.'):'مفيش صفقات صالحة في الملف.'); return; }
   items.sort(function(a,b){ return b.at-a.at; });
   const overflow=Math.max(0,items.length-JOURNAL_MAX);
-  journalSave(items); journalRender();
-  err('استيراد: +'+added+' جديدة'+(updated?(' · '+updated+' اتحدّثت'):'')+
+  journalSave(items); journalRender(); autoBackup();
+  err('استيراد: '+added+' جديدة'+(updated?(' · '+updated+' اتحدّثت'):'')+
     (dup?(' · '+dup+' مكررة اتخطّت'):'')+(bad?(' · '+bad+' غير صالحة'):'')+
     (overflow?(' · أقدم '+overflow+' خارج سعة '+JOURNAL_MAX):'')+'.');
 }
@@ -2175,6 +2217,8 @@ function proInit(){
     });
   });
   renderPlan();
+  // Opening the app is the moment to refresh an overdue copy (silent, once every few days).
+  setTimeout(autoBackup,4000);
   const alarmPref=proPrefs().alarm;
   SESSION_ALARM=!(alarmPref && alarmPref.on===false);
   tickSession();
