@@ -84,6 +84,48 @@
   // the user keeps that guard on.
   function driftBlocks(drift, on){ return !!on && !!drift && drift.level==='warn'; }
 
+  // The card prints a confidence number. A number nobody checks is decoration, so the
+  // journal records it and these two functions ask the only question that matters: do the
+  // trades it called strong actually pay better than the ones it called weak?
+  const CONF_BANDS=[{key:'low',label:'أقل من 45',test:function(v){ return v<45; }},
+    {key:'mid',label:'45 – 69',test:function(v){ return v>=45 && v<70; }},
+    {key:'high',label:'70 وطالع',test:function(v){ return v>=70; }}];
+
+  function confBands(items, cfg, opts){
+    const o=opts||{}, min=o.minTrade||8;
+    const done=(items||[]).filter(function(i){
+      return i && i.r!=null && i.status!=='expired' && isFinite(+i.conf);
+    });
+    return CONF_BANDS.map(function(b){
+      const list=done.filter(function(i){ return b.test(+i.conf); });
+      const g=group(list,cfg);
+      return {key:b.key, label:b.label, n:g.n, wins:g.wins, rate:g.rate, pf:g.pf, net:g.net,
+        avg:g.n?+(g.net/g.n).toFixed(2):0, thin:g.n<min};
+    });
+  }
+
+  // Only two bands with enough closed trades can answer anything. Anything less is a
+  // sample, and is labelled as one instead of being turned into a claim.
+  function confVerdict(bands, opts){
+    const o=opts||{}, min=o.minTrade||8, edge=o.edge==null?0.1:o.edge;
+    const list=(bands||[]);
+    const scored=list.filter(function(b){ return b.n>0; });
+    if(!scored.length) return {usable:false, spread:null,
+      note:'مفيش صفقات مغلقة مسجّلة بدرجة ثقة — الرقم هيتقاس من الصفقة الجاية.'};
+    const enough=list.filter(function(b){ return b.n>=min; });
+    if(enough.length<2){
+      const total=scored.reduce(function(a,b){ return a+b.n; },0);
+      return {usable:false, spread:null,
+        note:'العيّنة صغيرة ('+total+' صفقة مغلقة بدرجة ثقة) — محتاج '+min+' صفقة على الأقل في شريحتين قبل أي حكم.'};
+    }
+    const hi=enough[enough.length-1], lo=enough[0];
+    const spread=+(hi.avg-lo.avg).toFixed(2);
+    return {usable:true, spread:spread, hi:hi.key, lo:lo.key,
+      note:spread>=edge
+        ? 'أعلى شريحة أحسن بـ '+spread+'R للصفقة — الرقم بيفرّق في السجل.'
+        : 'أعلى شريحة مش أحسن من أقلها ('+spread+'R للصفقة) — الرقم مش بيفرّق في السجل لحد دلوقتي.'};
+  }
+
   // A skipped frame is only honest if the card says which one and why.
   // One answer to "why is there no trade": which reason wins, what the card shows, what
   // the user can do. The renderers paint this and decide nothing.
@@ -259,5 +301,5 @@
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
-    refusal};
+    refusal, confBands, confVerdict};
 });

@@ -323,6 +323,63 @@ const C = { spread: 0.3, commission: 0 };
   eq('wait offers no buttons', wait.actions.length, 0);
 }
 
+/* ---------- 12) does the confidence number predict the outcome? ---------- */
+{
+  const mk = (conf, r, extra) => Object.assign({ tf: 'H4', conf: conf, r: r, status: r > 0 ? 'win' : 'loss' }, extra || {});
+  // 10 low-confidence trades that lose, 10 high-confidence trades that win.
+  const items = [];
+  for (let i = 0; i < 10; i++) items.push(mk(30, -1));
+  for (let i = 0; i < 10; i++) items.push(mk(80, 1));
+
+  const bands = JL.confBands(items, {}, { minTrade: 8 });
+  eq('three bands are always reported', bands.length, 3);
+  eq('bands are ordered weak to strong', bands.map(b => b.key).join(','), 'low,mid,high');
+  eq('the weak band holds the weak trades', bands[0].n, 10);
+  eq('the strong band holds the strong trades', bands[2].n, 10);
+  eq('the middle band is empty here', bands[1].n, 0);
+  eq('band win rate is the trades that won', bands[2].rate, 100);
+  eq('band average is net R per trade', bands[2].avg, 1);
+  ok('a band with no trades is never called thin evidence of a result', bands[1].thin === true, String(bands[1].thin));
+
+  const good = JL.confVerdict(bands, { minTrade: 8 });
+  eq('two full bands make the gauge usable', good.usable, true);
+  eq('the spread is the difference in R per trade', good.spread, 2);
+  ok('a positive spread is reported as working', good.note.indexOf('بيفرّق') > 0 && good.note.indexOf('مش') < 0, good.note);
+
+  // Invert the outcomes: strong confidence now loses.
+  const bad = JL.confVerdict(JL.confBands(items.map(i => mk(i.conf, -i.r)), {}, { minTrade: 8 }), { minTrade: 8 });
+  eq('the inverted record has a negative spread', bad.spread, -2);
+  ok('a negative spread is not sold as working', bad.note.indexOf('مش بيفرّق') > 0, bad.note);
+  eq('the inverted record is still usable', bad.usable, true);
+
+  // Small samples are never turned into a verdict.
+  const thinItems = [mk(30, -1), mk(80, 1), mk(80, 1)];
+  const thin = JL.confVerdict(JL.confBands(thinItems, {}, { minTrade: 8 }), { minTrade: 8 });
+  eq('a thin sample is not usable', thin.usable, false);
+  eq('a thin sample has no spread', thin.spread, null);
+  ok('a thin sample says how short it is', thin.note.indexOf('العيّنة صغيرة') === 0, thin.note);
+
+  const none = JL.confVerdict(JL.confBands([], {}, {}), {});
+  eq('an empty journal is not usable', none.usable, false);
+  ok('an empty journal says the number starts with the next trade', none.note.indexOf('الصفقة الجاية') > 0, none.note);
+
+  // Only closed trades with a recorded confidence count.
+  const mixed = [{ tf: 'H4', conf: 80, r: null, status: 'open' }, { tf: 'H4', conf: 80, r: 1, status: 'expired' },
+    { tf: 'H4', r: 1, status: 'win' }, mk(80, 1)];
+  const only = JL.confBands(mixed, {}, { minTrade: 8 });
+  eq('open, expired and unrecorded trades are left out', only[2].n, 1);
+
+  // Band edges are not double counted.
+  const edges = JL.confBands([mk(44, 1), mk(45, 1), mk(69, 1), mk(70, 1)], {}, { minTrade: 1 });
+  eq('44 stays in the weak band', edges[0].n, 1);
+  eq('45 and 69 share the middle band', edges[1].n, 2);
+  eq('70 starts the strong band', edges[2].n, 1);
+
+  // Costs apply to the band maths, like every other journal number.
+  const costed = JL.confBands([mk(80, 1, { lots: 0.01, riskAt: 10 })], { spread: 30 }, { minTrade: 1 });
+  ok('band averages are net of costs', costed[2].avg < 1, String(costed[2].avg));
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

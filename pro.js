@@ -1070,6 +1070,7 @@ function journalAdd(d){
   const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
     kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,riskPct:d.riskPct,wantPct:d.wantPct,
     gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',source:d.source||'rules',frameConflict:0,barT,
+    conf:isFinite(+d.conf)?+d.conf:null,confSrc:d.confSrc||'rules',
     bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
     smcAligned:smcAligned(d.side,smc),smcTrend:smc?smc.trend:null,smcZone:smc&&(smc.premiumDiscount?smc.premiumDiscount.currentZone:null),
     r:null,pnl:null,closedAt:null,lastBarT:barT};
@@ -1164,6 +1165,16 @@ function journalRender(){
          ? '<span class="jcmp-note">⚠️ فريم تحت بوابته بكتير — البوابة بتقيس الباكتيست، والسجل بيقيس اللي حصل فعلًا.</span>'
          : '<span class="jcmp-note">مفيش انحراف كبير لحد دلوقتي.</span>')+'</div>')
     : '';
+  // The confidence gauge on the card only means something if the closed trades agree.
+  const cbands=JL.confBands(items,cost,{minTrade:8});
+  const cverd=JL.confVerdict(cbands,{minTrade:8});
+  const chtml=cbands.some(b=>b.n)
+    ? ('<div class="jcmp"><b>هل «الثقة» بتتوقع النتيجة؟</b>'+
+       cbands.map(b=>b.n?('<div class="jcmp-row"><span>'+esc('ثقة '+b.label)+'</span><span>'+
+         esc(b.n+' صفقة · '+b.rate+'% نجاح · PF '+pfS(b.pf)+' · '+(b.avg>0?'+':'')+b.avg+'R/صفقة')+'</span></div>'):'').join('')+
+       '<span class="jcmp-note">'+esc(cverd.note)+'</span></div>')
+    : ('<div class="jcmp"><b>هل «الثقة» بتتوقع النتيجة؟</b><span class="jcmp-note">'+
+       esc('الرقم بقى بيتسجل مع كل صفقة — أول ما تتقفل صفقات هقدر أقولك بيفرّق ولا لأ.')+'</span></div>');
   const cmp=(gAdj.n||gAcc.n||gRules.n||gConf.n)
     ? ('<div class="jcmp"><b>مين الأفضل: مستويات الـAI مقابل القواعد</b>'+
        jline('AI عدّل/حدّد المستويات',gAdj)+jline('AI قبل مستويات القواعد كما هي',gAcc)+
@@ -1189,7 +1200,7 @@ function journalRender(){
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml;
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml+chtml;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
@@ -1214,8 +1225,8 @@ function journalRender(){
 function journalExport(){
   const items=journalLoad();
   if(!items.length){ err('السجل فاضي.'); return; }
-  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd'];
-  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.riskPct,i.gatePf,i.ai,
+  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','conf','conf_src','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd'];
+  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.riskPct,i.gatePf,i.conf,i.confSrc||'',i.ai,
     i.source||'',i.frameConflict?1:0,i.status,i.r,tradeCostR(i),(i.r==null?'':+(i.r-tradeCostR(i)).toFixed(3)),i.pnl]);
   const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   downloadText('market-ai-journal.csv',csv,'text/csv');
@@ -1396,7 +1407,7 @@ function tradeDraft(candles, tf, bf, live, gate){
   const gateX=(gate&&gate.pass)?1:0;
   const conf=Math.round(100*(0.4*pf+0.2*rsiX+0.25*gateX+0.15*0.6));
   return Object.assign(base,{entry,stop,tp,dist,lots,riskAt,rr:+(P.tp/P.sl).toFixed(2),
-    bal,riskPct:actualPct,wantPct,needBal,overRisk,conf,
+    bal,riskPct:actualPct,wantPct,needBal,overRisk,conf,confSrc:'rules',
     gap:(base.live!=null)?r2(entry-base.live):null});
 }
 function verdictAr(v){
@@ -1474,6 +1485,14 @@ const REC_ACTION_SIMPLE={
   h4:'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>'
 };
 const REC_TONE={bad:'rec-merge bad',part:'rec-merge part',ok:'rec-merge ok',buy:'rec-dir buy',sell:'rec-dir sell',wait:'rec-dir wait'};
+// The record gets the last word on a number the card shows.
+function confChip(){
+  const v=JL.confVerdict(JL.confBands(journalLoad(),costCfg()),{minTrade:8});
+  if(!v.usable) return '';
+  return v.spread>=0.1
+    ? '<i class="tiny">السجل بيأيده: أعلى شريحة +'+esc(v.spread)+'R/صفقة</i>'
+    : '<i class="tiny">⚠️ السجل مش بيثبت إنه بيفرّق ('+esc(v.spread)+'R/صفقة)</i>';
+}
 function recRefusal(t){
   const ref=JL.refusal(t,{minPF:STRAT.minPF});
   if(!ref) return null;
@@ -1527,7 +1546,8 @@ function renderTrade(t){
   rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+esc(plan.slP)+'×ATR)</i>']);
   rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+esc(plan.tpP)+'×ATR)</i>']);
   rows.push(['R:R',esc('1:'+fmt(t.rr))]);
-   if(isFinite(t.conf)) rows.push(['الثقة','<b class="conf-gauge '+(t.conf>=70?'conf-high':t.conf>=45?'conf-mid':'conf-low')+'">'+esc(t.conf)+'%</b> <i class="tiny">بوابة + RSI + اتجاه + أخبار</i>']);
+   if(isFinite(t.conf)) rows.push(['الثقة','<b class="conf-gauge '+(t.conf>=70?'conf-high':t.conf>=45?'conf-mid':'conf-low')+'">'+esc(t.conf)+'%</b> '+
+     (confChip()||'<i class="tiny">بوابة + RSI + اتجاه + أخبار</i>')]);
   rows.push(['حجم المركز',esc(((t.lots||0)).toFixed(2))+' لوت → مخاطرة '+(t.overRisk?'<b class="rec-merge bad">':'<b>')+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
   const ai=t.ai;
   if(ai&&(ai.verdict||ai.bias)){
@@ -1622,7 +1642,8 @@ function aiToTrade(ai, base, live){
     // Recompute "too far" against the AI entry, not the rules draft entry.
     far:(hasLevels&&Number.isFinite(live)&&atr>0)?Math.abs(entry-live)>2*atr:false,
     source:'ai', ai:ai,
-    conf:isFinite(Number(ai.confidence))?Math.max(0,Math.min(100,Math.round(Number(ai.confidence)))):(base.conf||null)
+    conf:isFinite(Number(ai.confidence))?Math.max(0,Math.min(100,Math.round(Number(ai.confidence)))):(base.conf||null),
+    confSrc:isFinite(Number(ai.confidence))?'ai':'rules'
   });
 }
 async function proRecommend(){
