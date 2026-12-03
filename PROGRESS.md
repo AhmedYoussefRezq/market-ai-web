@@ -572,5 +572,9 @@
 - smcValidated() in pro.js: 30+ decided SMC-aligned, win rate >= 50%, PF >= 1.5.
 - health check row: SMC validation status.
 - confidence +10 if SMC-aligned and validated.
-- bot/paper_trade.py: paper-only trade logger + outcome tracker (gold-api.com). Never places real orders.
-- bot/README.md: prerequisites for real execution (MT5 reinstall + VPS + journal proof).
+- bot/paper_trade.py + bot/README.md (اتحذفوا في Step 61).
+
+## Step 61 - إلغاء البوت ✅
+- حُذف مجلد `bot/` بالكامل (paper_trade.py + README.md).
+- مفيش بوت ولا تنفيذ حقيقي ولا paper scaffold — التطبيق تحليل فقط.
+- مفيش تغيير في الكود/الواجهة، لذلك مفيش نسخة cache جديدة مطلوبة.
