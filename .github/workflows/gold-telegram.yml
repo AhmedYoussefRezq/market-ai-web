@@ -1,0 +1,55 @@
+name: Gold Telegram alert
+
+on:
+  schedule:
+    # GitHub runs this every ~5 minutes. Alerts fire only on a fresh closed H4/D1 bar.
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'إرسال رسالة تجريبية للتأكد إن البوت شغال'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gold-telegram-alert
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Restore alert state
+        uses: actions/cache/restore@v4
+        with:
+          path: alerts/.state.json
+          key: gold-telegram-state-${{ github.run_id }}
+          restore-keys: |
+            gold-telegram-state-
+
+      - name: Check gold signals
+        id: check
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.test || 'false' }}
+        run: node alerts/check.js
+
+      - name: Save alert state
+        if: always() && steps.check.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: alerts/.state.json
+          key: gold-telegram-state-${{ github.run_id }}

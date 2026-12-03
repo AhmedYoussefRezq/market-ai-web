@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 *.pyo
 push/.state.json
+alerts/.state.json
