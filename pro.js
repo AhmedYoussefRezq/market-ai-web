@@ -674,6 +674,16 @@ function planPrefs(){
   catch(e){ return {bal:1000,risk:1}; }
 }
 function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringify(p)); }catch(e){} }
+/* A setup whose smallest allowed lot risks more than the plan says is not a warning: the
+   broker cannot size it down, so the trade is refused outright. */
+function riskBlockTrade(t,why){
+  t.riskBlock=true;
+  t.riskMsg=why||((t.overRisk&&t.wantPct)?('أقل حجم ('+((t.lots||0)).toFixed(2)+' لوت) بيخاطر '+fmt(t.riskAt)+
+    '$ = '+fmt(t.riskPct)+'% من حسابك، مش '+fmt(t.wantPct)+'% — محتاج رأس مال '+fmt(t.needBal)+'$ على الأقل.'):'');
+  t.riskSide=t.side;
+  t.side='WAIT'; t.entry=null; t.stop=null; t.tp=null; t.kind='none'; t.ready=false;
+  return t;
+}
 var ORDER_KEY='market-ai-order-v1';
 var TF_STEP={M15:900,M30:1800,H1:3600,H4:14400,D1:86400};
 function orderStore(){ try{ return JSON.parse(localStorage.getItem(ORDER_KEY)||'{}'); }catch(e){ return {}; } }
@@ -1029,12 +1039,14 @@ function dataBlockTrade(t,msg){
 function journalAdd(d){
   const sym=proEl('proSymbol')?.value||'XAUUSD';
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
+  // Never log a trade the risk plan forbids.
+  if(d.overRisk || d.riskBlock) return null;
   const items=journalLoad(), last=items[0];
   if(last && last.tf===d.tf && last.side===d.side && last.entry===d.entry && Date.now()-last.at<2*3600*1000) return last;
   const barT=(d.barT)||((GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0);
   const smc=PRO_SMC||null;
   const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
-    kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,
+    kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,riskPct:d.riskPct,wantPct:d.wantPct,
     gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',source:d.source||'rules',frameConflict:0,barT,
     bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
     smcAligned:smcAligned(d.side,smc),smcTrend:smc?smc.trend:null,smcZone:smc&&(smc.premiumDiscount?smc.premiumDiscount.currentZone:null),
@@ -1089,26 +1101,56 @@ function jsrcLabel(s){
 function jstatus(s){
   return {win:'ربح',loss:'خسارة',expired:'انتهت',pending:'معلّق',open:'مفتوحة'}[s]||s;
 }
+/* ---------- costs: a win that does not clear the spread is not a win ---------- */
+var COST_KEY='market-ai-costs-v1';
+const COST_DEFAULT={spread:0.30,commission:0};
+function costCfg(){
+  try{
+    const c=JSON.parse(localStorage.getItem(COST_KEY)||'null');
+    const src=(c&&typeof c==='object')?c:COST_DEFAULT;
+    return {spread:Math.max(0,+src.spread||0),commission:Math.max(0,+src.commission||0),set:!!(c&&typeof c==='object')};
+  }catch(e){ return Object.assign({set:false},COST_DEFAULT); }
+}
+// One round turn per trade: spread on every ounce of the position plus a flat commission,
+// expressed in R so it can be taken off the result of each closed trade.
+function tradeCostR(it){
+  const c=costCfg(), oz=Math.abs(+it.lots||0)*100, risk=+it.riskAt||0;
+  if(!risk||!(c.spread||c.commission)) return 0;
+  return Math.min(1,+((c.spread*oz+c.commission)/risk).toFixed(3));
+}
+function setCosts(){
+  const s=proEl('costSpread'), k=proEl('costCommission');
+  const v={spread:Math.max(0,+((s&&s.value)||0)),commission:Math.max(0,+((k&&k.value)||0))};
+  try{ localStorage.setItem(COST_KEY,JSON.stringify(v)); }catch(e){}
+  journalRender();
+}
 function journalRender(){
   const box=proEl('journalOut'), st=proEl('journalStats'); if(!box) return;
   const items=journalLoad(), done=items.filter(i=>i.r!==null&&i.status!=='expired');
-  const wins=done.filter(i=>i.r>0).length, netR=done.reduce((a,i)=>a+(i.r||0),0);
-  const grossWin=done.filter(i=>i.r>0).reduce((a,i)=>a+(+i.r||0),0);
-  const grossLoss=Math.abs(done.filter(i=>i.r<0).reduce((a,i)=>a+(+i.r||0),0));
+  // Costs are taken off at read time, so changing the spread fixes every closed row instead
+  // of only the trades that close next.
+  const cost=costCfg(), netOf=i=>(+i.r||0)-tradeCostR(i);
+  const wins=done.filter(i=>netOf(i)>0).length, netR=done.reduce((a,i)=>a+netOf(i),0);
+  const grossWin=done.filter(i=>netOf(i)>0).reduce((a,i)=>a+netOf(i),0);
+  const grossLoss=Math.abs(done.filter(i=>netOf(i)<0).reduce((a,i)=>a+netOf(i),0));
+  const costAvg=done.length?done.reduce((a,i)=>a+tradeCostR(i),0)/done.length:0;
+  const csEl=proEl('costSpread'), ccEl=proEl('costCommission');
+  if(csEl && document.activeElement!==csEl) csEl.value=String(cost.spread);
+  if(ccEl && document.activeElement!==ccEl) ccEl.value=String(cost.commission);
   const pf=done.length?(grossLoss>0?grossWin/grossLoss:(grossWin>0?Infinity:0)):null;
   const pfTxt=pf==null?'—':(isFinite(pf)?pf.toFixed(2):'∞');
   const gatePfs=done.map(i=>+i.gatePf).filter(v=>isFinite(v)&&v>0);
   const gateAvg=gatePfs.length?gatePfs.reduce((a,v)=>a+v,0)/gatePfs.length:null;
   const smcDone=done.filter(i=>i.smcAligned);
-  const smcWins=smcDone.filter(i=>i.r>0).length;
+  const smcWins=smcDone.filter(i=>netOf(i)>0).length;
   const need=Math.max(0,30-done.length);
   // The only question that matters about the AI: do its levels beat the rules on the
   // trades that actually closed? Small samples are labelled as such, never compared as if
   // they were proof.
   const grp=function(list){
-    const w=list.filter(i=>i.r>0).length;
-    const gw=list.filter(i=>i.r>0).reduce((a,i)=>a+(+i.r||0),0);
-    const gl=Math.abs(list.filter(i=>i.r<0).reduce((a,i)=>a+(+i.r||0),0));
+    const w=list.filter(i=>netOf(i)>0).length;
+    const gw=list.filter(i=>netOf(i)>0).reduce((a,i)=>a+netOf(i),0);
+    const gl=Math.abs(list.filter(i=>netOf(i)<0).reduce((a,i)=>a+netOf(i),0));
     return {n:list.length,wins:w,rate:list.length?Math.round(w/list.length*100):0,
       pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0)};
   };
@@ -1143,6 +1185,9 @@ function journalRender(){
     '<div class="jproof '+(need?'warn':'ok')+'"><b>'+esc(need?'إثبات حي: لسه بدري':'إثبات حي: عينة أولية')+'</b>'+
     '<span>'+esc(done.length+'/30 صفقة مغلقة'+(gateAvg!=null?(' · متوسط PF البوابة وقتها '+gateAvg.toFixed(2)):'')+
     (pf!=null?(' · PF الحقيقي '+pfTxt):'')+
+    ' · صافي بعد '+(cost.spread?('spread '+fmt(cost.spread)+'$'):'')+(cost.spread&&cost.commission?' + ':'')+
+    (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
+    (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
@@ -1156,18 +1201,20 @@ function journalRender(){
     const cls=/^(win|loss|expired|pending|open)$/.test(i.status)?i.status:'open';
     const when=new Date(i.at).toLocaleString('ar-EG',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
     const lv=(isFinite(i.entry)?fmt(i.entry):'—')+' / '+fmt(i.stop)+' / '+fmt(i.tp);
+    const cr=tradeCostR(i), rv=(i.r==null)?null:(+i.r-cr);
     return '<div class="jrow"><span class="jtime">'+esc(when)+'</span><span class="jlevels">'+
       esc(i.tf+' · '+i.side+' · '+lv)+(i.pnl!=null?(' · '+(i.pnl>0?'+':'')+fmt(i.pnl)+'$'):'')+
       (i.source?(' · '+esc(jsrcLabel(i.source))):'')+(i.frameConflict?' ⚠️ تعارض':'')+
-      '</span><span class="jbadge '+cls+'">'+esc(jstatus(i.status))+(i.r!=null&&i.r!==0?' '+fmt(i.r)+'R':'')+'</span></div>';
+      (isFinite(i.riskPct)?(' · مخاطرة '+fmt(i.riskPct)+'%'):'')+(cr>0?(' · تكلفة '+fmt(cr)+'R'):'')+
+      '</span><span class="jbadge '+cls+'">'+esc(jstatus(i.status))+(rv!=null&&rv!==0?' '+fmt(rv)+'R':'')+'</span></div>';
   }).join('');
 }
 function journalExport(){
   const items=journalLoad();
   if(!items.length){ err('السجل فاضي.'); return; }
-  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','gate_pf','ai','source','frame_conflict','status','R','pnl_usd'];
-  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.gatePf,i.ai,
-    i.source||'',i.frameConflict?1:0,i.status,i.r,i.pnl]);
+  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd'];
+  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.riskPct,i.gatePf,i.ai,
+    i.source||'',i.frameConflict?1:0,i.status,i.r,tradeCostR(i),(i.r==null?'':+(i.r-tradeCostR(i)).toFixed(3)),i.pnl]);
   const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   downloadText('market-ai-journal.csv',csv,'text/csv');
 }
@@ -1371,7 +1418,9 @@ function renderTradeSimple(t){
   const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
   const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
   if(t.entry==null){
-    const blockMsg=t.dataBlock
+    const blockMsg=t.riskBlock
+      ? 'الصفقة مرفوضة: '+esc(t.riskMsg||'المخاطرة أعلى من الخطة.')
+      : t.dataBlock
       ? (t.dataMsg||'بيانات السوق مش مؤكدة — مفيش توصية.')
       : t.aiNoLevels
       ? 'الـAI اقترح '+(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة'+
@@ -1446,6 +1495,10 @@ function renderTrade(t){
       rows.push(['اتجاه القواعد','<b class="rec-dir '+(t.blockedSide==='BUY'?'buy':'sell')+'">'+esc(t.blockedSide==='BUY'?'شراء':'بيع')+'</b>']);
       rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
+    }else if(t.riskBlock){
+      rows.push(['المخاطرة','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">أعلى من نسبة الخطة</i>']);
+      rows.push(['أقل حجم',esc(((t.lots||0)).toFixed(2))+' لوت → '+esc(fmt(t.riskAt))+'$ ('+esc(fmt(t.riskPct))+'%)']);
+      rows.push(['المطلوب',esc(fmt(t.wantPct))+'% · محتاج رأس مال '+esc(fmt(t.needBal))+'$ على الأقل']);
     }else{
       rows.push(['الاتجاه','<b class="rec-dir '+(t.side==='WAIT'?'wait':t.long?'buy':'sell')+'">'+
         esc(t.side==='WAIT'?'انتظار':t.side+' (اتجاه فقط)')+'</b>']);
@@ -1460,6 +1513,9 @@ function renderTrade(t){
          esc(t.blockedSide==='BUY'?'شراء':'بيع')+') مش متوافق مع SMC ('+esc(t.smcTrend||'—')+').<br>'+
          'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
          'لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.</div>'
+       : t.riskBlock
+       ? '<div class="nosetup"><b>الصفقة مرفوضة — المخاطرة أعلى من الخطة</b> — '+esc(t.riskMsg||'')+
+         ' قلّل «مخاطرة %» أو ارفع «رأس المال» في خطة الصفقة، أو استخدم حساب cent بلوت أصغر.</div>'
        : t.aiNoLevels
        ? '<div class="nosetup"><b>الـAI اقترح '+esc(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة</b> — '+
          esc(t.aiReject||'الأرقام مش متسقة مع هندسة المخاطرة بتاعة الباكتيست')+'. مفيش صفقة مسجّلة.</div>'
@@ -1669,7 +1725,12 @@ async function proRecommend(){
     });
     const frameView=frameAgreementView(frameSummary);
     const byPf=function(a,b){ return (b.gate.pass?1:0)-(a.gate.pass?1:0)||b.gate.pf-a.gate.pf; };
-    const draft=drafts.filter(d=>d.entry!=null).sort(byPf)[0]||drafts.slice().sort(byPf)[0];
+    // A frame whose smallest lot breaks the risk plan cannot be taken, so a frame that fits
+    // wins over a "better" one that does not; the card still names what was skipped.
+    const ranked=drafts.slice().sort(byPf);
+    const fits=d=>!(d.entry!=null&&d.overRisk);
+    const riskSkipped=ranked.filter(d=>d.entry!=null&&d.overRisk).map(d=>d.tf);
+    const draft=ranked.filter(d=>d.entry!=null&&fits(d))[0]||ranked.filter(fits)[0]||ranked[0];
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
     draft.modeUsed=mode;
@@ -1681,6 +1742,12 @@ async function proRecommend(){
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ')
       +(skipped.length?(' · متخطّى: '+skipped.map(s=>s.tf+' ('+s.why+')').join(', ')):'');
     if(pick!==tf && !onlyMode) draft.fallbackFrom=tf;
+    if(draft.entry!=null && draft.overRisk){
+      riskBlockTrade(draft);
+      renderTrade(draft);
+      err('الصفقة مرفوضة — '+draft.riskMsg+' عدّل «مخاطرة %» أو «رأس المال» في خطة الصفقة.');
+      return;
+    }
     // The picked frame already passed the per-frame spot check above.
     // The plan card belongs to the frame the user picked. Only when the trade is built on
     // that same frame do we refresh its shared candles; an alternative frame is shown on
@@ -1800,6 +1867,20 @@ async function aiReview(draft, o){
         && Math.abs(final.stop-draft.stop)<0.005
         && Math.abs(final.tp-draft.tp)<0.005;
       final.source = (final===draft) ? 'rules' : (kept?'ai_accept':'ai_adjust');
+      // The model's own levels can need a lot the plan cannot afford: rejected on risk, and
+      // the rules trade (when there is one) keeps the card.
+      if(final.source!=='rules' && final.entry!=null && final.overRisk){
+        const why='المستويات المقترحة بتحتاج '+((final.lots||0)).toFixed(2)+' لوت = مخاطرة '+
+          fmt(final.riskPct)+'% > '+fmt(final.wantPct)+'%';
+        if(draft.entry!=null)
+          final=Object.assign({},draft,{source:'rules',ai:ai,aiNoLevels:true,aiSide:final.side,aiReject:why});
+        else{
+          riskBlockTrade(final,why);
+          renderTrade(final);
+          err('صفقة الـAI مرفوضة — '+why+'.');
+          return;
+        }
+      }
       // The model's numbers can be unusable while the rules' trade is still valid: the card
       // keeps the executable rules levels and states why the proposal was dropped.
       if(final.aiNoLevels && draft.entry!=null)

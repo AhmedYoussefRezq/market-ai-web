@@ -77,6 +77,10 @@
         <button class="mini-btn" onclick="journalClear()">مسح السجل</button>
         <input id="journalFile" type="file" accept="application/json,.json" style="display:none" onchange="journalImportFile(this)">
       </div>
+      <div class="jcost">
+        <label>Spread $/أونصة<input id="costSpread" type="number" inputmode="decimal" min="0" step="0.05" onchange="setCosts()"></label>
+        <label>عمولة $/صفقة<input id="costCommission" type="number" inputmode="decimal" min="0" step="0.5" onchange="setCosts()"></label>
+      </div>
       <p class="muted tiny" id="backupNote"></p>
     </section>
     <section class="panel panel-plan">
@@ -195,6 +199,6 @@
 <script src="history.js?v=1"></script>
 <script src="smc.js?v=3"></script>
 <script src="app.js?v=30"></script>
-<script src="pro.js?v=84"></script>
+<script src="pro.js?v=85"></script>
 </body>
 </html>
