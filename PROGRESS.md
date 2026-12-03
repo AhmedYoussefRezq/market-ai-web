@@ -659,6 +659,14 @@
 - متوافق مع state القديم (timestamp رقمي)؛ entries القديمة من غير مستويات مش هتتتابع ومش هتكسر السكربت.
 - تحقق: 60 فحص Telegram + 66 فحص استراتيجية + `node --check` alerts.
 
+## Step 70 - عداد إثبات حي في السجل ✅
+- `pro.js`: `journalRender` بقى يعرض PF حقيقي، صافي R، وعدّاد إثبات 30 صفقة مغلقة.
+- بيعرض كمان متوسط PF البوابة وقت تسجيل الصفقات المغلقة كمقارنة سريعة (مش حكم نهائي).
+- شريط `jproof`: "لسه بدري / عينة أولية" + رسالة واضحة إن الحكم بعد 30 صفقة.
+- `journalChip` بقى يعرض PF الحقيقي كمان.
+- تحقق: `node --check` + 66 فحص استراتيجية.
+- pro.js?v=75, pro.css?v=38, cache v79.
+
 ## Step 69 - إعدادات تنبيه Telegram ✅
 - `alerts/config.json`: تحكم بسيط من غير Secrets — `frames` (H4/D1)، `smc` (`any` أو `aligned`)، `quietHoursCairo` (مثال `23:00-07:00`، يمنع الإشارات الجديدة فقط)، `followups` on/off.
 - Override اختياري بالـenv: `ALERT_FRAMES`, `ALERT_SMC`, `ALERT_QUIET_CAIRO`, `ALERT_FOLLOWUPS`.

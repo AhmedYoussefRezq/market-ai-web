@@ -1062,18 +1062,31 @@ function journalRender(){
   const box=proEl('journalOut'), st=proEl('journalStats'); if(!box) return;
   const items=journalLoad(), done=items.filter(i=>i.r!==null&&i.status!=='expired');
   const wins=done.filter(i=>i.r>0).length, netR=done.reduce((a,i)=>a+(i.r||0),0);
+  const grossWin=done.filter(i=>i.r>0).reduce((a,i)=>a+(+i.r||0),0);
+  const grossLoss=Math.abs(done.filter(i=>i.r<0).reduce((a,i)=>a+(+i.r||0),0));
+  const pf=done.length?(grossLoss>0?grossWin/grossLoss:(grossWin>0?Infinity:0)):null;
+  const pfTxt=pf==null?'—':(isFinite(pf)?pf.toFixed(2):'∞');
+  const gatePfs=done.map(i=>+i.gatePf).filter(v=>isFinite(v)&&v>0);
+  const gateAvg=gatePfs.length?gatePfs.reduce((a,v)=>a+v,0)/gatePfs.length:null;
   const smcDone=done.filter(i=>i.smcAligned);
   const smcWins=smcDone.filter(i=>i.r>0).length;
+  const need=Math.max(0,30-done.length);
   if(st) st.innerHTML=[['مغلقة',String(done.length)],
     ['نجاح',done.length?Math.round(wins/done.length*100)+'%':'—'],
+    ['PF حقيقي',pfTxt],
     ['صافي R',(netR>0?'+':'')+netR.toFixed(1)],
-    ['متوافق SMC', smcDone.length?(smcWins+'/'+smcDone.length+' ('+Math.round(smcWins/smcDone.length*100)+'%)'):'—']]
-    .map(x=>'<div><b>'+esc(x[1])+'</b><span>'+x[0]+'</span></div>').join('');
+    ['متوافق SMC', smcDone.length?(smcWins+'/'+smcDone.length+' ('+Math.round(smcWins/smcDone.length*100)+'%)'):'—'],
+    ['للإثبات', need?('باقي '+need):'جاهز للمراجعة']]
+    .map(x=>'<div><b>'+esc(x[1])+'</b><span>'+x[0]+'</span></div>').join('')+
+    '<div class="jproof '+(need?'warn':'ok')+'"><b>'+esc(need?'إثبات حي: لسه بدري':'إثبات حي: عينة أولية')+'</b>'+
+    '<span>'+esc(done.length+'/30 صفقة مغلقة'+(gateAvg!=null?(' · متوسط PF البوابة وقتها '+gateAvg.toFixed(2)):'')+
+    (pf!=null?(' · PF الحقيقي '+pfTxt):'')+
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>';
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
   const chip=proEl('journalChip');
   if(chip){
     const total=done.length, rate=total?Math.round(wins/total*100):null;
-    chip.textContent=total?('سجل: '+wins+'/'+total+' ('+rate+'%)'):'سجل: —';
+    chip.textContent=total?('سجل: '+wins+'/'+total+' ('+rate+'%) · PF '+pfTxt):'سجل: —';
   }
   box.innerHTML=items.slice(0,12).map(i=>{
     const cls=/^(win|loss|expired|pending|open)$/.test(i.status)?i.status:'open';

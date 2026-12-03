@@ -172,10 +172,15 @@ body.simple .toolbar label:nth-child(3){display:none}
 .simple-zones b.neg{color:var(--red)} .simple-zones b.pos{color:var(--green)}
 .simple-reason{font-size:11.5px;color:var(--txt);margin:8px 0;line-height:1.6;text-align:start}
 /* trade journal — every generated trade is checked against later closed bars */
-.jstats{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:9px}
+.jstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:9px}
 .jstats div{background:var(--panel3);border:1px solid var(--line);border-radius:9px;padding:6px 8px}
 .jstats b{display:block;font-size:13px;color:var(--txt);font-variant-numeric:tabular-nums}
 .jstats span{font-size:9.5px;color:var(--muted)}
+.jstats .jproof{grid-column:1/-1;display:flex;flex-direction:column;gap:2px}
+.jstats .jproof.warn{border-color:rgba(245,158,11,.35);background:rgba(245,158,11,.08)}
+.jstats .jproof.ok{border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.08)}
+.jstats .jproof b{font-size:11px}
+.jstats .jproof span{font-size:10px;line-height:1.45;color:var(--muted)}
 .jlist{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:6px}
 .jrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;
   border:1px solid var(--line);border-radius:9px;padding:7px 9px;font-size:10.5px}
