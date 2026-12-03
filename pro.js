@@ -483,18 +483,19 @@ function holdLabel(bars,tf){
 function planFor(cs,prof){ return (cs&&cs.length)?strategyPlan(sessionBars(cs),atrFor(cs),prof||'swing'):null; }
 function gateFromCandles(cs,symbol,tf,source,prof){
   const key=prof||profFor(tf), P=PROFILES[key]||STRAT;
-  const bars=sessionBars(cs), trades=backtest(bars,atrFor(cs),key), stats=stratStats(trades);
+  const bars=sessionBars(cs), atr=atrFor(cs);
+  const g=gateVerdict(bars,atr,key,{tf});
+  const trades=backtest(bars,atr,key), stats=stratStats(trades);
   return {symbol,tf,prof:key,label:P.label||null,
-    pass:stats.trades>=STRAT.minTrades && stats.profit_factor>=STRAT.minPF,
-    trades:stats.trades,pf:stats.profit_factor,win_rate:stats.win_rate,max_dd:stats.max_dd,
+    pass:g.pass, trades:stats.trades,pf:stats.profit_factor,win_rate:stats.win_rate,max_dd:stats.max_dd,
     total_r:stats.total_r,avg_bars:stats.avg_bars,hold:holdLabel(stats.avg_bars,tf),sl:P.sl,tp:P.tp,
-    minTrades:STRAT.minTrades,minPF:STRAT.minPF,
+    minTrades:g.minTrades,minPF:g.minPF,maxDD:g.maxDD,dd:g.dd,recent:g.recent,
     bars:bars.length,full:cs.length,dropped:cs.length-bars.length,source:source||null,at:new Date().toISOString()};
 }
 /* «النمط» orders the frames instead of locking the trade to one of them: short-term
    stays on H4, swing leans on D1, and auto simply takes the best passing gate. */
-var MODE_LABEL={auto:'تلقائي',fast:'قصير المدى',swing:'سوينج'};
-var MODE_FRAMES={auto:['D1','H4'],fast:['H4','H1'],swing:['D1','H4']};
+var MODE_LABEL={auto:'تلقائي',fast:'قصير المدى',swing:'سوينج',scalp:'سكالب تجريبي'};
+var MODE_FRAMES={auto:['D1','H4'],fast:['H4','H1'],swing:['D1','H4'],scalp:['M15','M30','H1']};
 function proMode(){ const v=proPrefs().mode||'auto'; return MODE_FRAMES[v]?v:'auto'; }
 // Stitch the long saved history with the live candles, scaling the live leg to the
 // history's price basis so the seam doesn't look like a fake gap.
@@ -610,11 +611,18 @@ function renderGate(g){
   if(!document.documentElement.dataset.gateReadyAt && !g.error)
     document.documentElement.dataset.gateReadyAt=String(Math.round(performance.now()));
   const src=g.source==='history+live'?'حي + محفوظ':g.source==='live'?'حي':g.source==='history'?'محفوظ':'';
+    const reasons=[];
+  if(!g.pass && !g.error){
+    if(!(g.pf>=g.minPF)) reasons.push('PF ≥ '+g.minPF);
+    if(!(g.trades>=g.minTrades)) reasons.push(g.minTrades+' صفقة');
+    if(g.maxDD!=null && !(g.max_dd<=g.maxDD) && !(g.dd<=g.maxDD)) reasons.push('DD ≤ '+g.maxDD+'R');
+    if(g.recent && g.recent.ok===false) reasons.push('النافذة الأخيرة PF ≥ 1.05');
+  }
   box.innerHTML='<b>بوابة الباكتيست</b>'+(g.label?(' · '+esc(g.label)):'')+' · '+(g.pass?'مقبول ✅':'مرفوض ⛔')+
-    (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة'+(g.hold?(' · متوسط صفقة '+esc(g.hold)):'')+' · '+
+    (g.error?(' · '+esc(g.error)):(' · PF '+esc(g.pf)+' · '+esc(g.trades)+' صفقة'+(g.max_dd!=null?' · DD '+esc(g.max_dd)+'R':'')+(g.recent?(' · أخير '+esc(g.recent.pf)+' PF'):'')+(g.hold?(' · متوسط صفقة '+esc(g.hold)):'')+' · '+
       (g.full?esc(g.bars)+' من '+esc(g.full)+' شمعة جلسة':esc(g.bars)+' شمعة')))+
     (src?(' · <i>'+esc(src)+(g.at?' · '+esc(ageLabel(g.at)):'')+'</i>'):'')+
-    (g.pass?'':(' <i>المطلوب PF ≥ '+esc(g.minPF)+' و'+esc(g.minTrades)+' صفقة</i>'));
+    (g.pass?'':(' <i>المطلوب: '+esc(reasons.length?reasons.join(' · '):('PF ≥ '+g.minPF+' و'+g.minTrades+' صفقة'))+'</i>'));
 }
 /* ---------- rules signal card (strategy.js is the only source of the rules) ---------- */
 function marketShut(){
@@ -1407,6 +1415,7 @@ function renderTrade(t){
   let note=t.kind==='pending'
     ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+esc(plan.slP)+'×ATR والهدف '+esc(plan.tpP)+'×ATR — نفس قواعد الباكتيست.'
     : 'إشارة على آخر شمعة مقفولة — التنفيذ مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.';
+  if(t.modeUsed==='scalp') note='⚠️ سكالب تجريبي: فريمات سريعة ومخاطرتها أعلى، ومفيش توصية تتنفذ إلا لو البوابة مقبولة. '+note;
   if(t.fallbackFrom) note='فريم '+esc(t.fallbackFrom)+' مش مجتاز البوابة، فحسبتلك الصفقة على '+esc(t.tf)+' ('+esc(t.label)+'). '+note;
   if(t.scan) note+=' · اتفحص: '+esc(t.scan);
   if(ai&&ai.conditions) note+=' · 🤖 '+esc(fmt(ai.conditions));
@@ -1535,6 +1544,7 @@ async function proRecommend(){
     const draft=drafts.filter(d=>d.entry!=null).sort(byPf)[0]||drafts.slice().sort(byPf)[0];
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
+    draft.modeUsed=mode;
     // SMC must come from the frame the trade is built on, and before journalAdd writes
     // the entry — otherwise the stored SMC alignment uses a stale/null structure.
     try{ if(typeof SMC!=='undefined' && candles && candles.length>=30) PRO_SMC=SMC.analyze(candles); }catch(e){}

@@ -186,11 +186,22 @@
       up: step > 0 ? r2(last + step) : null, down: step < 0 ? r2(last + step) : null };
   }
 
-  function gateVerdict(cs, atrMap, profile) {
-    const stats = stratStats(backtest(cs, atrMap, profile));
-    return { pass: stats.trades >= STRAT.minTrades && stats.profit_factor >= STRAT.minPF,
-      trades: stats.trades, pf: stats.profit_factor, bars: cs.length,
-      minPF: STRAT.minPF, minTrades: STRAT.minTrades };
+  function gateMinTrades(tf){
+    return ({M15:80,M30:60,H1:60,H4:40,D1:30})[tf] || STRAT.minTrades;
+  }
+  function gateVerdict(cs, atrMap, profile, opts) {
+    opts = opts || {};
+    const trades = backtest(cs, atrMap, profile);
+    const stats = stratStats(trades);
+    const minTrades = opts.minTrades || gateMinTrades(opts.tf);
+    const maxDD = opts.maxDD == null ? 12 : opts.maxDD;
+    const recentN = Math.max(20, Math.floor(trades.length * 0.3));
+    const recent = stratStats(trades.slice(-recentN));
+    const recentOk = recent.trades >= 15 && recent.profit_factor >= 1.05;
+    const pass = stats.trades >= minTrades && stats.profit_factor >= STRAT.minPF && stats.max_dd <= maxDD && recentOk;
+    return { pass, trades: stats.trades, pf: stats.profit_factor, bars: cs.length,
+      minPF: STRAT.minPF, minTrades, maxDD, dd: stats.max_dd,
+      recent: { trades: recent.trades, pf: recent.profit_factor, dd: recent.max_dd, ok: recentOk } };
   }
 
   var api = { STRAT, PROFILES, profileOf, stratSeries, atrLookup, backtest, stratStats, strategySignal,
