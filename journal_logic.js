@@ -62,6 +62,29 @@
       overRisk:bal>0&&rp>0&&riskPct>wantPct+0.02};
   }
 
+  // The gate judges the backtest; the journal records what actually happened. When the last
+  // N closed trades on a frame fall far behind the gate that approved it, say so.
+  function frameDrift(items, tf, cfg, opts){
+    const o=opts||{}, win=o.window||20, minN=o.minTrades||10;
+    const closed=(items||[]).filter(i=>i.tf===tf && i.r!=null && i.status!=='expired')
+      .sort((a,b)=>((+b.closedAt||+b.at||0)-(+a.closedAt||+a.at||0)));
+    const part=closed.slice(0,win);
+    if(!part.length) return null;
+    const g=group(part,cfg);
+    const gates=part.map(i=>+i.gatePf).filter(v=>isFinite(v)&&v>0);
+    const gatePf=gates.length?+(gates.reduce((a,v)=>a+v,0)/gates.length).toFixed(2):null;
+    const pf=isFinite(g.pf)?+g.pf.toFixed(2):g.pf;
+    const ratio=(gatePf&&isFinite(pf))?+(pf/gatePf).toFixed(2):null;
+    const level=(!gatePf||g.n<minN)?'sample':(ratio<0.7?'warn':(ratio<0.9?'watch':'ok'));
+    return {tf:tf,n:g.n,wins:g.wins,rate:g.rate,pf:pf,gatePf:gatePf,ratio:ratio,level:level,
+      window:win,minTrades:minN};
+  }
+
+  function driftByFrame(items, cfg, opts){
+    const tfs=[...new Set((items||[]).map(i=>i.tf))].filter(Boolean);
+    return tfs.map(tf=>frameDrift(items,tf,cfg,opts)).filter(Boolean);
+  }
+
   // How much of the account is already at risk in trades that are still live.
   function openRisk(items){
     return (items||[]).reduce(function(a,i){
@@ -118,5 +141,5 @@
   }
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
-    openRisk, riskCapHit};
+    openRisk, riskCapHit, frameDrift, driftByFrame};
 });

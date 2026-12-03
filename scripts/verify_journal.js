@@ -198,6 +198,41 @@ const C = { spread: 0.3, commission: 0 };
   ok('a missing cap means no ceiling', JL.riskCapHit([{ status: 'open', riskPct: 4 }], 1, 0) === null);
 }
 
+/* ---------- 8) live vs gate drift ---------- */
+{
+  const zero = { spread: 0, commission: 0 };
+  const t = (id, tf, r, gatePf, closedAt) => ({ id, tf, r, gatePf, closedAt: closedAt || 1,
+    status: r > 0 ? 'win' : (r < 0 ? 'loss' : 'expired'), lots: 0.01, riskAt: 10 });
+
+  const none = JL.frameDrift([], 'D1', zero, {});
+  eq('no trades means no drift reading', none, null);
+
+  const few = [t('a', 'D1', 2, 2.18), t('b', 'D1', -1, 2.18)];
+  eq('a small sample is not judged', JL.frameDrift(few, 'D1', zero, { minTrades: 10 }).level, 'sample');
+
+  const good = Array.from({ length: 12 }, (_, i) => t('g' + i, 'D1', i % 2 ? -1 : 2, 2.18, i));
+  const gd = JL.frameDrift(good, 'D1', zero, { minTrades: 10 });
+  eq('matching the gate reads as ok', [gd.pf, gd.gatePf, gd.level], [2, 2.18, 'ok']);
+
+  const bad = Array.from({ length: 12 }, (_, i) => t('b' + i, 'D1', i % 4 === 0 ? 2 : -1, 2.18, i));
+  const bd = JL.frameDrift(bad, 'D1', zero, { minTrades: 10 });
+  eq('losing far behind the gate reads as warn', [bd.pf, bd.level], [0.67, 'warn']);
+  ok('the ratio is reported', bd.ratio === 0.31, String(bd.ratio));
+
+  const mid = Array.from({ length: 12 }, (_, i) => t('m' + i, 'D1', i % 2 ? -1 : 2, 2.5, i));
+  eq('slightly behind the gate reads as watch', JL.frameDrift(mid, 'D1', zero, { minTrades: 10 }).level, 'watch');
+
+  const many = Array.from({ length: 30 }, (_, i) => t('w' + i, 'D1', i < 22 ? -1 : 2, 2.18, 30 - i));
+  const win = JL.frameDrift(many, 'D1', zero, { window: 20, minTrades: 10 });
+  eq('only the newest window is used', win.n, 20);
+  eq('the window is the newest trades', win.pf, 0);
+
+  const mixed = JL.driftByFrame([t('x', 'D1', 2, 2.18), t('y', 'H4', 2, 1.42)], zero, { minTrades: 1 });
+  eq('every frame with trades is reported', mixed.map(d => d.tf), ['D1', 'H4']);
+  eq('a frame without a gate value cannot be compared',
+    JL.frameDrift([{ id: 'z', tf: 'D1', r: 2, status: 'win', lots: 0.01, riskAt: 10 }], 'D1', zero, { minTrades: 1 }).level, 'sample');
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

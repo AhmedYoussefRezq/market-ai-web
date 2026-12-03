@@ -678,6 +678,7 @@ function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringi
    refresh must not paint over it — only pressing «توليد» (or switching frame/mode) does. */
 var REC_PIN=null;
 function planCap(){ const p=+planPrefs().openRisk; return p>0?p:5; }
+function driftFor(tf){ return JL.frameDrift(journalLoad(), tf, costCfg(), {window:20,minTrades:10}); }
 /* A setup whose smallest allowed lot risks more than the plan says is not a warning: the
    broker cannot size it down, so the trade is refused outright. */
 function riskBlockTrade(t,why){
@@ -1136,6 +1137,16 @@ function journalRender(){
     gClean=grp(done.filter(i=>isAi(i.source)&&!i.frameConflict));
   const openPct=JL.openRisk(items), capPct=planCap();
   const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
+  // Live vs backtest, per frame: the gate cannot keep approving a frame the journal says loses.
+  const drifts=JL.driftByFrame(items,cost,{window:20,minTrades:10}).filter(d=>d.n>=5&&d.gatePf);
+  const driftHtml=drifts.length
+    ? ('<div class="jcmp"><b>انحراف الأداء الحقيقي عن البوابة (آخر 20 صفقة لكل فريم)</b>'+
+       drifts.map(d=>'<div class="jcmp-row'+(d.level==='warn'?' warn':'')+'"><span>'+esc(d.tf+' · '+d.n+' صفقة')+
+         '</span><span>'+esc('PF '+fmt(d.pf)+' مقابل '+fmt(d.gatePf)+' ('+Math.round((d.ratio||0)*100)+'%)')+'</span></div>').join('')+
+       (drifts.some(d=>d.level==='warn')
+         ? '<span class="jcmp-note">⚠️ فريم تحت بوابته بكتير — البوابة بتقيس الباكتيست، والسجل بيقيس اللي حصل فعلًا.</span>'
+         : '<span class="jcmp-note">مفيش انحراف كبير لحد دلوقتي.</span>')+'</div>')
+    : '';
   const cmp=(gAdj.n||gAcc.n||gRules.n||gConf.n)
     ? ('<div class="jcmp"><b>مين الأفضل: مستويات الـAI مقابل القواعد</b>'+
        jline('AI عدّل/حدّد المستويات',gAdj)+jline('AI قبل مستويات القواعد كما هي',gAcc)+
@@ -1161,7 +1172,7 @@ function journalRender(){
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp;
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
@@ -1422,6 +1433,9 @@ function renderTradeSimple(t){
     '</div>'+
     (PRO_SMC?'<p class="simple-reason">سياق SMC (مش مُتحقق منه بعد): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
     (t.frameConflict?'<p class="simple-reason">⚠️ رأي الـAI يعارض توافق '+t.frameConflict.against+' فريم مجتاز — راجع قبل التنفيذ.</p>':'')+
+    (t.drift&&(t.drift.level==='warn'||t.drift.level==='watch')
+      ? '<p class="simple-reason">⚠️ أداء '+esc(t.tf)+' الحقيقي PF '+esc(fmt(t.drift.pf))+' مقابل بوابة '+esc(fmt(t.drift.gatePf))+
+        ' — '+(t.drift.level==='warn'?'أقل بكتير من الباكتيست.':'أقل شوية من الباكتيست.')+'</p>': '')+
     '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
       (t.far
         ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
@@ -1453,6 +1467,13 @@ function renderTrade(t){
   rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
    if(t.source) rows.push(['المصدر',t.source==='ai'?'<b class="rec-merge ok">توليد الـAI</b>':'<b class="rec-merge part">قواعد الباكتيست</b>']);
    if(t.smcAligned!==undefined) rows.push(['توافق SMC', t.smcAligned?'<b class="rec-merge ok">متطابق ✅</b>':'<b class="rec-merge part">غير متطابق ⚠️</b>']);
+  if(t.drift && (t.drift.level==='warn'||t.drift.level==='watch')){
+    const d=t.drift;
+    rows.push(['انحراف الأداء','<b class="rec-merge '+(d.level==='warn'?'bad':'part')+'">آخر '+esc(d.n)+
+      ' صفقة PF '+esc(fmt(d.pf))+' مقابل بوابة '+esc(fmt(d.gatePf))+' ('+esc(Math.round((d.ratio||0)*100))+'%)</b> '+
+      (d.level==='warn'?'<i class="tiny">الفريم مش بيعمل زي الباكتيست — البوابة بتقيس الماضي، والسجل بيقيس اللي حصل.</i>'
+        :'<i class="tiny">أقل شوية من البوابة — تحت المراقبة.</i>')]);
+  }
   if(t.hold) rows.push(['المدة المتوقعة','~'+esc(t.hold)+' <i class="tiny">(متوسط '+esc(t.gateTrades)+' صفقة باكتيست)</i>']);
   rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
@@ -1706,6 +1727,7 @@ async function proRecommend(){
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
     draft.modeUsed=mode;
+    draft.drift=driftFor(pick);
     // SMC must come from the frame the trade is built on, and before journalAdd writes
     // the entry — otherwise the stored SMC alignment uses a stale/null structure.
     try{ if(typeof SMC!=='undefined' && candles && candles.length>=30) PRO_SMC=SMC.analyze(candles); }catch(e){}
@@ -1757,7 +1779,10 @@ async function proRecommend(){
     renderTrade(draft);
     const models=proSortedModels();
     if(!models.length){ err('الصفقة اتحسبت من القواعد — اربط موديل AI عشان يراجعها كمان.'); return; }
-    err('صفقة القواعد جاهزة على '+pick+' — الـAI ('+models[0].name+') بيراجع…');
+    err('صفقة القواعد جاهزة على '+pick+' — الـAI ('+models[0].name+') بيراجع…'+
+      (draft.drift&&draft.drift.level==='warn'
+        ? (' ⚠️ أداء '+pick+' الحقيقي أقل من البوابة: PF '+fmt(draft.drift.pf)+' مقابل '+fmt(draft.drift.gatePf)+'.')
+        : ''));
     aiReview(draft,{logged,logStart,pick,tf,symbol,live,candles,provider:models[0],
       frames:frameSummary,view:frameView,token:++AI_REVIEW_TOKEN});
   }catch(e){

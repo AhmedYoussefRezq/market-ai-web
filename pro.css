@@ -475,3 +475,6 @@ details[open] summary{color:var(--txt);font-weight:600}
 .jcost{display:flex;gap:6px;margin-top:6px}
 .jcost label{flex:1;display:flex;flex-direction:column;gap:2px;font-size:9.5px;color:var(--muted)}
 .jcost input{background:var(--panel3);border:1px solid var(--line);border-radius:7px;color:var(--txt);font:inherit;font-size:11px;padding:4px 6px;width:100%}
+
+/* journal: live-vs-gate drift */
+.jstats .jcmp-row.warn span:last-child{color:var(--red)}
