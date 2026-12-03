@@ -1,0 +1,31 @@
+name: verify
+
+# Every push and pull request runs the two checks that guard the numbers:
+# the strategy rules against the saved history, and the journal logic the app is
+# judged by. A red run means a number moved without being reviewed.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Strategy checks
+        run: node scripts/verify_strategy.js
+
+      - name: Journal checks
+        run: node scripts/verify_journal.js

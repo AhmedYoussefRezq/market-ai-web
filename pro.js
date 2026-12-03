@@ -1100,20 +1100,21 @@ function journalRender(){
   const items=journalLoad(), done=items.filter(i=>i.r!==null&&i.status!=='expired');
   // Costs are taken off at read time, so changing the spread fixes every closed row instead
   // of only the trades that close next.
-  const cost=costCfg(), netOf=i=>(+i.r||0)-tradeCostR(i);
-  const wins=done.filter(i=>netOf(i)>0).length, netR=done.reduce((a,i)=>a+netOf(i),0);
-  const grossWin=done.filter(i=>netOf(i)>0).reduce((a,i)=>a+netOf(i),0);
-  const grossLoss=Math.abs(done.filter(i=>netOf(i)<0).reduce((a,i)=>a+netOf(i),0));
+  const cost=costCfg();
+  // One calculation for the headline, the chip and every group: the same JL.group the tests
+  // run, so the two copies cannot drift apart again.
+  const all=JL.group(done,cost);
+  const wins=all.wins, netR=all.net;
   const costAvg=done.length?done.reduce((a,i)=>a+tradeCostR(i),0)/done.length:0;
   const csEl=proEl('costSpread'), ccEl=proEl('costCommission');
   if(csEl && document.activeElement!==csEl) csEl.value=String(cost.spread);
   if(ccEl && document.activeElement!==ccEl) ccEl.value=String(cost.commission);
-  const pf=done.length?(grossLoss>0?grossWin/grossLoss:(grossWin>0?Infinity:0)):null;
+  const pf=done.length?all.pf:null;
   const pfTxt=pf==null?'—':(isFinite(pf)?pf.toFixed(2):'∞');
   const gatePfs=done.map(i=>+i.gatePf).filter(v=>isFinite(v)&&v>0);
   const gateAvg=gatePfs.length?gatePfs.reduce((a,v)=>a+v,0)/gatePfs.length:null;
   const smcDone=done.filter(i=>i.smcAligned);
-  const smcWins=smcDone.filter(i=>netOf(i)>0).length;
+  const smcWins=JL.group(smcDone,cost).wins;
   const need=Math.max(0,30-done.length);
   // The only question that matters about the AI: do its levels beat the rules on the
   // trades that actually closed? Small samples are labelled as such, never compared as if
