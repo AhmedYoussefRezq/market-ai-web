@@ -463,3 +463,10 @@ details[open] summary{color:var(--txt);font-weight:600}
   /* iOS zooms the page when a field is focused below 16px */
   .key-card input,.input-wrap textarea,.toolbar select,.plan-inputs input{font-size:16px}
 }
+
+/* journal: AI vs rules comparison */
+.jstats .jcmp{grid-column:1/-1;display:flex;flex-direction:column;gap:2px;background:var(--panel3);border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+.jstats .jcmp b{font-size:10.5px;color:var(--txt);margin-top:2px}
+.jstats .jcmp-row{display:flex;justify-content:space-between;gap:8px;background:none;border:0;border-radius:0;padding:1px 0;font-size:10.5px;color:var(--muted)}
+.jstats .jcmp-row span:last-child{font-variant-numeric:tabular-nums;color:var(--txt);direction:ltr;text-align:end}
+.jstats .jcmp-note{font-size:9.5px;color:var(--muted);line-height:1.45;margin-top:3px}

@@ -1035,7 +1035,7 @@ function journalAdd(d){
   const smc=PRO_SMC||null;
   const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
     kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,
-    gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',barT,
+    gatePf:d.gate.pf,gateTrades:d.gate.trades,ai:'',aiModel:'',source:d.source||'rules',frameConflict:0,barT,
     bf:d.basis_pct?1+d.basis_pct/100:1,entered:d.kind==='market',status:d.kind==='market'?'open':'pending',
     smcAligned:smcAligned(d.side,smc),smcTrend:smc?smc.trend:null,smcZone:smc&&(smc.premiumDiscount?smc.premiumDiscount.currentZone:null),
     r:null,pnl:null,closedAt:null,lastBarT:barT};
@@ -1099,6 +1099,32 @@ function journalRender(){
   const smcDone=done.filter(i=>i.smcAligned);
   const smcWins=smcDone.filter(i=>i.r>0).length;
   const need=Math.max(0,30-done.length);
+  // The only question that matters about the AI: do its levels beat the rules on the
+  // trades that actually closed? Small samples are labelled as such, never compared as if
+  // they were proof.
+  const grp=function(list){
+    const w=list.filter(i=>i.r>0).length;
+    const gw=list.filter(i=>i.r>0).reduce((a,i)=>a+(+i.r||0),0);
+    const gl=Math.abs(list.filter(i=>i.r<0).reduce((a,i)=>a+(+i.r||0),0));
+    return {n:list.length,wins:w,rate:list.length?Math.round(w/list.length*100):0,
+      pf:gl?+(gw/gl).toFixed(2):(gw>0?Infinity:0)};
+  };
+  const pfS=function(v){ return v==null?'—':(isFinite(v)?v.toFixed(2):'∞'); };
+  const gAi=grp(done.filter(i=>i.source==='ai')),
+    gRules=grp(done.filter(i=>i.source==='rules')),
+    gOld=grp(done.filter(i=>i.source!=='ai'&&i.source!=='rules')),
+    gConf=grp(done.filter(i=>i.source==='ai'&&i.frameConflict)),
+    gClean=grp(done.filter(i=>i.source==='ai'&&!i.frameConflict));
+  const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
+  const cmp=(gAi.n||gRules.n||gConf.n)
+    ? ('<div class="jcmp"><b>مين الأفضل: مستويات الـAI مقابل القواعد</b>'+
+       jline('مستويات الـAI',gAi)+jline('مستويات القواعد',gRules)+jline('غير مسجّل (صفقات قديمة)',gOld)+
+       '<b>الـAI وتوافق الفريمات</b>'+
+       jline('AI متعارض مع الفريمات',gConf)+jline('AI متوافق',gClean)+
+       '<span class="jcmp-note">'+esc(Math.min(gAi.n,gRules.n)<10
+         ?'العيّنة صغيرة — الفرق بين المجموعتين مش دال قبل ~30 صفقة مغلقة في كل مجموعة.'
+         :'الفرق اللي يستاهل الثقة محتاج ~30 صفقة مغلقة في كل مجموعة، مش أقل.')+'</span></div>')
+    : '';
   if(st) st.innerHTML=[['مغلقة',String(done.length)],
     ['نجاح',done.length?Math.round(wins/done.length*100)+'%':'—'],
     ['PF حقيقي',pfTxt],
@@ -1109,7 +1135,7 @@ function journalRender(){
     '<div class="jproof '+(need?'warn':'ok')+'"><b>'+esc(need?'إثبات حي: لسه بدري':'إثبات حي: عينة أولية')+'</b>'+
     '<span>'+esc(done.length+'/30 صفقة مغلقة'+(gateAvg!=null?(' · متوسط PF البوابة وقتها '+gateAvg.toFixed(2)):'')+
     (pf!=null?(' · PF الحقيقي '+pfTxt):'')+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>';
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
@@ -1124,14 +1150,16 @@ function journalRender(){
     const lv=(isFinite(i.entry)?fmt(i.entry):'—')+' / '+fmt(i.stop)+' / '+fmt(i.tp);
     return '<div class="jrow"><span class="jtime">'+esc(when)+'</span><span class="jlevels">'+
       esc(i.tf+' · '+i.side+' · '+lv)+(i.pnl!=null?(' · '+(i.pnl>0?'+':'')+fmt(i.pnl)+'$'):'')+
+      (i.source?(' · '+esc(i.source==='ai'?'AI':'قواعد')):'')+(i.frameConflict?' ⚠️ تعارض':'')+
       '</span><span class="jbadge '+cls+'">'+esc(jstatus(i.status))+(i.r!=null&&i.r!==0?' '+fmt(i.r)+'R':'')+'</span></div>';
   }).join('');
 }
 function journalExport(){
   const items=journalLoad();
   if(!items.length){ err('السجل فاضي.'); return; }
-  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','gate_pf','ai','status','R','pnl_usd'];
-  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.gatePf,i.ai,i.status,i.r,i.pnl]);
+  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','gate_pf','ai','source','frame_conflict','status','R','pnl_usd'];
+  const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.gatePf,i.ai,
+    i.source||'',i.frameConflict?1:0,i.status,i.r,i.pnl]);
   const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   downloadText('market-ai-journal.csv',csv,'text/csv');
 }
@@ -1765,6 +1793,14 @@ async function aiReview(draft, o){
           aiNoLevels:true,aiSide:final.aiSide,aiReject:final.aiReject});
       final.ai=ai;
       if(final.source==='ai' && final.entry!=null) final.frameConflict=frameConflict(final.side,view);
+      // A setup the rules could not see is exactly where the review adds something, so it
+      // gets its own journal row: without this the sample only holds trades the rules found
+      // and the comparison can never say the AI added a trade.
+      let rowId=logged?logged.id:null;
+      if(!rowId && final.entry!=null){
+        const nr=journalAdd(Object.assign({},final,{source:'ai'}));
+        if(nr) rowId=nr.id;
+      }
       final.smcAligned=smcAligned(final.side,PRO_SMC);
       if(strict && final.entry!=null && !final.smcAligned){
         const blockedSide=final.side;
@@ -1780,11 +1816,14 @@ async function aiReview(draft, o){
       const recSave=Object.assign({},ai,{_trade:{entry:final.entry,stop:final.stop,tp:final.tp,lots:final.lots,tf:pick},source:final.source});
       if(final.aiNoLevels){ recSave.bias='WAIT'; recSave.wait_conditions=final.aiReject||null; }
       proSaveRec(recSave);
-      if(logged){
-        const saved=journalLoad(), row=saved.find(x=>x.id===logged.id);
+      const jid=logged?logged.id:rowId;
+      if(jid){
+        const saved=journalLoad(), row=saved.find(x=>x.id===jid);
         if(row){
           row.ai=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
           row.aiModel=model;
+          row.source=final.source||'rules';
+          row.frameConflict=final.frameConflict?1:0;
           if(final.entry!=null){ row.entry=final.entry; row.stop=final.stop; row.tp=final.tp; row.side=final.side;
             row.kind=final.kind; row.lots=final.lots; row.riskAt=final.riskAt; row.rr=final.rr;
             row.smcAligned=final.smcAligned;
