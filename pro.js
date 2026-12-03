@@ -28,6 +28,7 @@ var PRO_SMC = null;
 var LAST_DRAFT = null;
 var PRO_CTX_AT = 0;
 var PRO_BUSY = false;
+var AI_REVIEW_TOKEN = 0;   // invalidates a review whose card was replaced by a newer run
 
 function proEl(id){ return document.getElementById(id); }
 var PRO_LIVE_CHART=null;
@@ -1609,11 +1610,31 @@ async function proRecommend(){
     }
     const logStart=Date.now();
     const logged=journalAdd(draft);
+    // The rules trade is complete before any network call: show it now and let one AI
+    // review update the card in the background instead of blocking the button for 4-5s.
     renderTrade(draft);
-    // 4) Hand the numbers to the AI for review; it may only change them with a reason.
     const models=proSortedModels();
     if(!models.length){ err('الصفقة اتحسبت من القواعد — اربط موديل AI عشان يراجعها كمان.'); return; }
+    err('صفقة القواعد جاهزة على '+pick+' — الـAI ('+models[0].name+') بيراجع…');
+    aiReview(draft,{logged,logStart,pick,tf,symbol,live,candles,provider:models[0],token:++AI_REVIEW_TOKEN});
+  }catch(e){
+    err('فشل توليد الصفقة: '+(e&&e.message||e));
+    if(out) out.innerHTML='<p class="muted tiny">حصل خطأ وأنا بجيب السعر/الشموع — اضغط «توليد» تاني.</p>';
+  }finally{
+    PRO_BUSY=false;
+    if(btn) btn.disabled=false;
+  }
+}
+/* The rules trade is already on screen before this runs. One background review may
+   adjust it; a newer run or a frame change invalidates it through the token. */
+async function aiReview(draft, o){
+  const {logged,logStart,pick,tf,symbol,live,candles,provider,token}=o;
+  const same=()=>token===AI_REVIEW_TOKEN
+    && (proEl('proSymbol')?.value||'XAUUSD')===symbol
+    && (proEl('proInterval')?.value||'H4')===tf;
+  try{
     const ctx=await buildProContext(true);
+    if(!same()) return;
     ctx.live_price=live;
     ctx.analysis_frame=pick;
     ctx.selected_frame=tf;
@@ -1638,12 +1659,14 @@ async function proRecommend(){
     const q='السياق فيه trade_draft و ctx.smc (SMC/ICT: trend, BOS/CHoCH, order blocks, FVG, liquidity, premium/discount, kill zone). استخدم ctx.smc لتحديد bias/entry/stop/target. الأخبار (web_search) تؤثر على bias.  محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},
       {role:'user',content:JSON.stringify({question:q,context:ctx})}];
+    // One review call only: the rules card is already on screen, so a second or third
+    // provider would only spend the user's key on a card that already works.
+    const r=await proCallChat(provider,messages,null);
+    if(!same()) return;
+    if(r.ok) markProviderOK(provider); else markProviderFail(provider);
     let ai=null, model=null;
-    for(const p of models.slice(0,3)){
-      const r=await proCallChat(p,messages,null);
-      if(r.ok) markProviderOK(p); else markProviderFail(p);
-      if(r.ok){ const o=parseJSON(r.text); if(o&&o.bias){ ai=o; model=p.name; break; } }
-    }
+    if(r.ok){ const o=parseJSON(r.text); if(o&&o.bias){ ai=o; model=provider.name; } }
+    const strict=strictSmcOn();
     if(ai){
       ai._model=model; ai.symbol=symbol; ai.tf=pick;
       // AI is the generator now: build an executable trade from its levels, validated.
@@ -1697,11 +1720,7 @@ async function proRecommend(){
       err('الصفقة اتحسبت من القواعد، لكن الـAI مرجعش رأي — جرّب موديل تاني.');
     }
   }catch(e){
-    err('فشل توليد الصفقة: '+(e&&e.message||e));
-    if(out) out.innerHTML='<p class="muted tiny">حصل خطأ وأنا بجيب السعر/الشموع — اضغط «توليد» تاني.</p>';
-  }finally{
-    PRO_BUSY=false;
-    if(btn) btn.disabled=false;
+    if(same()) err('الـAI مرجعش رأي ('+(e&&e.message||e)+') — التوصية اللي على الشاشة هي بتاعة القواعد.');
   }
 }
 /* ---------- chat engine ---------- */
@@ -2174,6 +2193,7 @@ function proInit(){
     if(n) n.addEventListener('change',()=>{
       PRO_CANDLES=null; PRO_CANDLES_RAW=null; PRO_CANDLES_TF=null; GATE_CACHE={key:'',at:0,data:null}; PRO_CTX=null; PRO_SMC=null;
       try{ localStorage.removeItem(PRO_REC_KEY); }catch(e){}
+      err('');   // a background AI review of the old frame must not leave its message behind
       renderRec(null);
       refreshContext();
     });
