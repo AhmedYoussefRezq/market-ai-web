@@ -670,8 +670,8 @@ function renderRules(){
 /* ---------- trade plan: levels, condition and position size — always explicit ---------- */
 var PLAN_PREFS_KEY='market-ai-plan-v1';
 function planPrefs(){
-  try{ return Object.assign({bal:1000,risk:1,openRisk:5},JSON.parse(localStorage.getItem(PLAN_PREFS_KEY)||'{}')); }
-  catch(e){ return {bal:1000,risk:1,openRisk:5}; }
+  try{ return Object.assign({bal:1000,risk:1,openRisk:5,driftBlock:true},JSON.parse(localStorage.getItem(PLAN_PREFS_KEY)||'{}')); }
+  catch(e){ return {bal:1000,risk:1,openRisk:5,driftBlock:true}; }
 }
 function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringify(p)); }catch(e){} }
 /* The card is the answer the user asked for. Once a trade is refused there, a background
@@ -679,6 +679,23 @@ function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringi
 var REC_PIN=null;
 function planCap(){ const p=+planPrefs().openRisk; return p>0?p:5; }
 function driftFor(tf){ return JL.frameDrift(journalLoad(), tf, costCfg(), {window:20,minTrades:10}); }
+function driftBlockOn(){ return planPrefs().driftBlock!==false; }
+function saveDriftBlock(on){
+  const p=planPrefs(); p.driftBlock=!!on; savePlanPrefs(p);
+  err(on?'منع الصفقة على فريم منحرف شغال — لو آخر 20 صفقة أقل من 70% من البوابة مفيش توصية على الفريم ده.'
+        :'منع الصفقة على فريم منحرف متوقف — الفريم هيظهر بتحذير بس.');
+}
+/* A frame the journal says is far behind its gate is refused, not merely flagged: the gate
+   alone would keep approving a backtest that no longer matches the market. */
+function driftBlockTrade(t, skipped){
+  t.driftBlock=true;
+  t.driftSkipped=skipped||[];
+  const d=t.drift||{};
+  t.driftMsg='آخر '+fmt(d.n)+' صفقة على '+t.tf+' PF '+fmt(d.pf)+' مقابل بوابة '+fmt(d.gatePf)+
+    ' ('+Math.round((d.ratio||0)*100)+'%) — الأداء الحقيقي أقل بكتير من الباكتيست.';
+  t.side='WAIT'; t.entry=null; t.stop=null; t.tp=null; t.kind='none'; t.ready=false;
+  return t;
+}
 /* A setup whose smallest allowed lot risks more than the plan says is not a warning: the
    broker cannot size it down, so the trade is refused outright. */
 function riskBlockTrade(t,why){
@@ -1045,7 +1062,7 @@ function journalAdd(d){
   const sym=proEl('proSymbol')?.value||'XAUUSD';
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
   // Never log a trade the risk plan forbids.
-  if(JL.riskBlocked(d) || d.riskBlock) return null;
+  if(JL.riskBlocked(d) || d.riskBlock || d.driftBlock) return null;
   const items=journalLoad(), last=items[0];
   if(last && last.tf===d.tf && last.side===d.side && last.entry===d.entry && Date.now()-last.at<2*3600*1000) return last;
   const barT=(d.barT)||((GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0);
@@ -1398,7 +1415,9 @@ function renderTradeSimple(t){
   const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
   const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
   if(t.entry==null){
-    const blockMsg=t.riskBlock
+    const blockMsg=t.driftBlock
+      ? 'الصفقة مرفوضة: '+esc(t.driftMsg||'الفريم منحرف عن البوابة.')
+      : t.riskBlock
       ? 'الصفقة مرفوضة: '+esc(t.riskMsg||'المخاطرة أعلى من الخطة.')
       : t.dataBlock
       ? (t.dataMsg||'بيانات السوق مش مؤكدة — مفيش توصية.')
@@ -1486,6 +1505,11 @@ function renderTrade(t){
       rows.push(['اتجاه القواعد','<b class="rec-dir '+(t.blockedSide==='BUY'?'buy':'sell')+'">'+esc(t.blockedSide==='BUY'?'شراء':'بيع')+'</b>']);
       rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
+    }else if(t.driftBlock){
+      rows.push(['انحراف الأداء','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">الفريم تحت بوابته</i>']);
+      if(t.drift) rows.push(['أرقام الفريم',esc('آخر '+fmt(t.drift.n)+' صفقة · PF '+fmt(t.drift.pf)+
+        ' مقابل بوابة '+fmt(t.drift.gatePf)+' ('+Math.round((t.drift.ratio||0)*100)+'%)')]);
+      if(t.driftSkipped&&t.driftSkipped.length) rows.push(['فريمات متوقفة',esc(t.driftSkipped.join(', '))]);
     }else if(t.riskBlock){
       rows.push(['المخاطرة','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">'+
         (t.riskCap?'حد المخاطرة المفتوحة':'أعلى من نسبة الخطة')+'</i>']);
@@ -1510,6 +1534,9 @@ function renderTrade(t){
          esc(t.blockedSide==='BUY'?'شراء':'بيع')+') مش متوافق مع SMC ('+esc(t.smcTrend||'—')+').<br>'+
          'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
          'لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.</div>'
+       : t.driftBlock
+       ? '<div class="nosetup"><b>الصفقة مرفوضة — فريم منحرف عن البوابة</b> — '+esc(t.driftMsg||'')+
+         ' عايز تتداول عليه رغم كده؟ أوقف «منع الصفقة على فريم منحرف» في خطة الصفقة.</div>'
        : t.riskBlock
        ? '<div class="nosetup"><b>الصفقة مرفوضة — '+(t.riskCap?'حد المخاطرة المفتوحة':'المخاطرة أعلى من الخطة')+
          '</b> — '+esc(t.riskMsg||'')+(t.riskCap
@@ -1723,11 +1750,16 @@ async function proRecommend(){
     // A frame whose smallest lot breaks the risk plan cannot be taken, so a frame that fits
     // wins over a "better" one that does not; the card still names what was skipped.
     const ranked=drafts.slice().sort(byPf);
-    const draft=JL.chooseTrade(ranked);
+    // Every frame gets its drift reading once. When the guard is on, a drifting frame is
+    // removed from the pool so another frame can still trade; if nothing is left, it refuses.
+    const driftOn=driftBlockOn();
+    ranked.forEach(function(d){ d.drift=driftFor(d.tf); });
+    const driftOut=driftOn?ranked.filter(d=>JL.driftBlocks(d.drift,true)):[];
+    const pool=ranked.filter(d=>driftOut.indexOf(d)<0);
+    const draft=JL.chooseTrade(pool.length?pool:ranked);
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
     draft.modeUsed=mode;
-    draft.drift=driftFor(pick);
     // SMC must come from the frame the trade is built on, and before journalAdd writes
     // the entry — otherwise the stored SMC alignment uses a stale/null structure.
     try{ if(typeof SMC!=='undefined' && candles && candles.length>=30) PRO_SMC=SMC.analyze(candles); }catch(e){}
@@ -1736,6 +1768,14 @@ async function proRecommend(){
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ')
       +(skipped.length?(' · متخطّى: '+skipped.map(s=>s.tf+' ('+s.why+')').join(', ')):'');
     if(pick!==tf && !onlyMode) draft.fallbackFrom=tf;
+    if(driftOn && JL.driftBlocks(draft.drift,true)){
+      driftBlockTrade(draft, driftOut.map(d=>d.tf));
+      REC_PIN=draft;
+      renderTrade(draft);
+      err('الصفقة مرفوضة — '+draft.driftMsg+' تقدر توقف المنع من «منع الصفقة على فريم منحرف» في خطة الصفقة.');
+      return;
+    }
+    if(driftOut.length) draft.driftSkipped=driftOut.map(d=>d.tf);
     if(JL.riskBlocked(draft)){
       riskBlockTrade(draft);
       REC_PIN=draft;
@@ -2410,6 +2450,7 @@ function proInit(){
   if(balEl) balEl.value=String(pp.bal);
   if(riskEl) riskEl.value=String(pp.risk);
   if(openEl) openEl.value=String(pp.openRisk);
+  const driftBox=proEl('planDriftBlock'); if(driftBox) driftBox.checked=pp.driftBlock!==false;
   [balEl,riskEl,openEl].forEach(n=>{
     if(!n) return;
     n.addEventListener('change',()=>{

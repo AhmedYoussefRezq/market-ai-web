@@ -233,6 +233,17 @@ const C = { spread: 0.3, commission: 0 };
     JL.frameDrift([{ id: 'z', tf: 'D1', r: 2, status: 'win', lots: 0.01, riskAt: 10 }], 'D1', zero, { minTrades: 1 }).level, 'sample');
 }
 
+/* ---------- 9) the drift guard ---------- */
+{
+  const warn = { tf: 'D1', n: 12, pf: 0.64, gatePf: 2.18, ratio: 0.29, level: 'warn' };
+  const watch = Object.assign({}, warn, { level: 'watch', pf: 1.9, ratio: 0.87 });
+  const healthy = Object.assign({}, warn, { level: 'ok', pf: 2.2, ratio: 1.01 });
+  ok('a drifting frame blocks while the guard is on', JL.driftBlocks(warn, true) === true);
+  ok('the same frame trades when the guard is off', JL.driftBlocks(warn, false) === false);
+  ok('watch and ok never block', JL.driftBlocks(watch, true) === false && JL.driftBlocks(healthy, true) === false);
+  ok('a frame without a reading never blocks', JL.driftBlocks(null, true) === false);
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

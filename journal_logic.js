@@ -80,6 +80,10 @@
       window:win,minTrades:minN};
   }
 
+  // The verdict the app acts on: a frame far behind its gate must not produce trades while
+  // the user keeps that guard on.
+  function driftBlocks(drift, on){ return !!on && !!drift && drift.level==='warn'; }
+
   function driftByFrame(items, cfg, opts){
     const tfs=[...new Set((items||[]).map(i=>i.tf))].filter(Boolean);
     return tfs.map(tf=>frameDrift(items,tf,cfg,opts)).filter(Boolean);
@@ -141,5 +145,5 @@
   }
 
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
-    openRisk, riskCapHit, frameDrift, driftByFrame};
+    openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks};
 });

@@ -478,3 +478,7 @@ details[open] summary{color:var(--txt);font-weight:600}
 
 /* journal: live-vs-gate drift */
 .jstats .jcmp-row.warn span:last-child{color:var(--red)}
+
+/* plan: drift guard toggle */
+.plan-toggle{display:flex;align-items:center;gap:6px;margin-top:7px;font-size:10.5px;color:var(--muted);cursor:pointer}
+.plan-toggle input{width:14px;height:14px;accent-color:var(--accent)}

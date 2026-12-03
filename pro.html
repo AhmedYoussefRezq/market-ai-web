@@ -90,6 +90,10 @@
         <label>مخاطرة %<input id="planRisk" type="number" inputmode="decimal" min="0.1" step="0.1" value="1"></label>
         <label>حد المخاطرة المفتوحة %<input id="planOpenRisk" type="number" inputmode="decimal" min="1" step="1" value="5"></label>
       </div>
+      <label class="plan-toggle" title="لو آخر 20 صفقة مغلقة على الفريم أقل من 70% من PF البوابة، مفيش توصية عليه.">
+        <input type="checkbox" id="planDriftBlock" onchange="saveDriftBlock(this.checked)">
+        <span>منع الصفقة على فريم منحرف</span>
+      </label>
       <div id="planOut" class="rec-out"><p class="muted tiny">دخول ووقف وهدف وحجم المركز من الشمعة المقفولة — نفس قواعد الباكتيست.</p></div>
     </section>
     <section class="panel panel-rules">
@@ -201,6 +205,6 @@
 <script src="smc.js?v=3"></script>
 <script src="app.js?v=30"></script>
 <script src="journal_logic.js?v=1"></script>
-<script src="pro.js?v=90"></script>
+<script src="pro.js?v=91"></script>
 </body>
 </html>
