@@ -183,6 +183,21 @@ const C = { spread: 0.3, commission: 0 };
   eq('an empty scan has no trade', JL.chooseTrade([]), null);
 }
 
+/* ---------- 7) the open-risk ceiling ---------- */
+{
+  const items = [{ status: 'open', riskPct: 1 }, { status: 'pending', riskPct: 0.5 },
+                 { status: 'win', riskPct: 1 }, { status: 'expired', riskPct: 2 },
+                 { status: 'open' }];
+  near('open risk counts live trades only', JL.openRisk(items), 1.5);
+  eq('no items means no open risk', JL.openRisk([]), 0);
+  ok('a trade under the cap is allowed', JL.riskCapHit([{ status: 'open', riskPct: 1 }], 1, 5) === null);
+  ok('a trade over the cap is refused', JL.riskCapHit([{ status: 'open', riskPct: 4.5 }], 1, 5) !== null);
+  eq('the refusal reports the numbers',
+    JL.riskCapHit([{ status: 'open', riskPct: 4.5 }], 1, 5), { open: 4.5, add: 1, cap: 5, total: 5.5 });
+  ok('exactly at the cap is still allowed', JL.riskCapHit([{ status: 'open', riskPct: 4 }], 1, 5) === null);
+  ok('a missing cap means no ceiling', JL.riskCapHit([{ status: 'open', riskPct: 4 }], 1, 0) === null);
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');

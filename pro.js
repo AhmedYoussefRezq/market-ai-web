@@ -670,10 +670,14 @@ function renderRules(){
 /* ---------- trade plan: levels, condition and position size — always explicit ---------- */
 var PLAN_PREFS_KEY='market-ai-plan-v1';
 function planPrefs(){
-  try{ return Object.assign({bal:1000,risk:1},JSON.parse(localStorage.getItem(PLAN_PREFS_KEY)||'{}')); }
-  catch(e){ return {bal:1000,risk:1}; }
+  try{ return Object.assign({bal:1000,risk:1,openRisk:5},JSON.parse(localStorage.getItem(PLAN_PREFS_KEY)||'{}')); }
+  catch(e){ return {bal:1000,risk:1,openRisk:5}; }
 }
 function savePlanPrefs(p){ try{ localStorage.setItem(PLAN_PREFS_KEY,JSON.stringify(p)); }catch(e){} }
+/* The card is the answer the user asked for. Once a trade is refused there, a background
+   refresh must not paint over it — only pressing «توليد» (or switching frame/mode) does. */
+var REC_PIN=null;
+function planCap(){ const p=+planPrefs().openRisk; return p>0?p:5; }
 /* A setup whose smallest allowed lot risks more than the plan says is not a warning: the
    broker cannot size it down, so the trade is refused outright. */
 function riskBlockTrade(t,why){
@@ -924,6 +928,7 @@ function proLoadRec(){
 }
 function proSaveRec(r){ try{ localStorage.setItem(PRO_REC_KEY,JSON.stringify(r)); }catch(e){} }
 function renderRec(r){
+  if(REC_PIN) return;
   const out=proEl('recOut'); if(!out) return;
   if(!r){ out.innerHTML='<p class="muted tiny">اضغط «توليد» عشان الموديل يطلع دخول ووقف وهدف من البيانات الحالية.</p>'; return; }
   const dir=String(r.bias||'WAIT').toUpperCase();
@@ -1129,6 +1134,7 @@ function journalRender(){
     gOld=grp(done.filter(i=>!isAi(i.source)&&i.source!=='rules')),
     gConf=grp(done.filter(i=>isAi(i.source)&&i.frameConflict)),
     gClean=grp(done.filter(i=>isAi(i.source)&&!i.frameConflict));
+  const openPct=JL.openRisk(items), capPct=planCap();
   const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
   const cmp=(gAdj.n||gAcc.n||gRules.n||gConf.n)
     ? ('<div class="jcmp"><b>مين الأفضل: مستويات الـAI مقابل القواعد</b>'+
@@ -1154,6 +1160,7 @@ function journalRender(){
     ' · صافي بعد '+(cost.spread?('spread '+fmt(cost.spread)+'$'):'')+(cost.spread&&cost.commission?' + ':'')+
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
+    ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
     (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
@@ -1435,6 +1442,7 @@ function copyTrade(){
   try{ navigator.clipboard.writeText(txt); err('نسخ ✅ '+txt); }catch(e){ err(txt); }
 }
 function renderTrade(t){
+  if(REC_PIN && t!==REC_PIN) return;
   LAST_DRAFT=t;
   if(document.body.classList.contains('simple')){ renderTradeSimple(t); return; }
   const out=proEl('recOut'); if(!out) return;
@@ -1458,9 +1466,15 @@ function renderTrade(t){
       rows.push(['اتجاه SMC','<b class="rec-dir wait">'+esc(t.smcTrend||'—')+'</b>']);
       rows.push(['RSI / ATR',esc(fmt(t.rsi))+' / '+esc(fmt(t.atr))]);
     }else if(t.riskBlock){
-      rows.push(['المخاطرة','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">أعلى من نسبة الخطة</i>']);
-      rows.push(['أقل حجم',esc(((t.lots||0)).toFixed(2))+' لوت → '+esc(fmt(t.riskAt))+'$ ('+esc(fmt(t.riskPct))+'%)']);
-      rows.push(['المطلوب',esc(fmt(t.wantPct))+'% · محتاج رأس مال '+esc(fmt(t.needBal))+'$ على الأقل']);
+      rows.push(['المخاطرة','<b class="rec-merge bad">مرفوضة</b> <i class="tiny">'+
+        (t.riskCap?'حد المخاطرة المفتوحة':'أعلى من نسبة الخطة')+'</i>']);
+      if(t.riskCap){
+        rows.push(['المفتوح الآن',esc(fmt(t.capOpen))+'% + '+esc(fmt(t.capAdd))+'% = '+
+          '<b class="rec-merge bad">'+esc(fmt(t.capTotal))+'%</b> > حد '+esc(fmt(t.capCap))+'%']);
+      }else{
+        rows.push(['أقل حجم',esc(((t.lots||0)).toFixed(2))+' لوت → '+esc(fmt(t.riskAt))+'$ ('+esc(fmt(t.riskPct))+'%)']);
+        rows.push(['المطلوب',esc(fmt(t.wantPct))+'% · محتاج رأس مال '+esc(fmt(t.needBal))+'$ على الأقل']);
+      }
     }else{
       rows.push(['الاتجاه','<b class="rec-dir '+(t.side==='WAIT'?'wait':t.long?'buy':'sell')+'">'+
         esc(t.side==='WAIT'?'انتظار':t.side+' (اتجاه فقط)')+'</b>']);
@@ -1476,8 +1490,10 @@ function renderTrade(t){
          'بحث على الذهب: الفلتر رفع PF من 1.42→1.59 (H4 قصير) و1.37→1.69 (H4 سوينج) و2.18→2.46 (D1 سوينج)، '+
          'لكنه بيقلّل عدد الصفقات للنص. تقدر توقفه من «SMC صارم» في الشريط العلوي.</div>'
        : t.riskBlock
-       ? '<div class="nosetup"><b>الصفقة مرفوضة — المخاطرة أعلى من الخطة</b> — '+esc(t.riskMsg||'')+
-         ' قلّل «مخاطرة %» أو ارفع «رأس المال» في خطة الصفقة، أو استخدم حساب cent بلوت أصغر.</div>'
+       ? '<div class="nosetup"><b>الصفقة مرفوضة — '+(t.riskCap?'حد المخاطرة المفتوحة':'المخاطرة أعلى من الخطة')+
+         '</b> — '+esc(t.riskMsg||'')+(t.riskCap
+           ? ' اقفل صفقة مفتوحة أو ارفع «حد المخاطرة المفتوحة» في خطة الصفقة.'
+           : ' قلّل «مخاطرة %» أو ارفع «رأس المال» في خطة الصفقة، أو استخدم حساب cent بلوت أصغر.')+'</div>'
        : t.aiNoLevels
        ? '<div class="nosetup"><b>الـAI اقترح '+esc(t.aiSide==='BUY'?'شراء':'بيع')+' لكن مستوياته مش صالحة</b> — '+
          esc(t.aiReject||'الأرقام مش متسقة مع هندسة المخاطرة بتاعة الباكتيست')+'. مفيش صفقة مسجّلة.</div>'
@@ -1598,6 +1614,7 @@ function aiToTrade(ai, base, live){
   });
 }
 async function proRecommend(){
+  REC_PIN=null;
   if(PRO_BUSY) return;
   PRO_BUSY=true;
   const btn=proEl('recBtn'); if(btn) btn.disabled=true;
@@ -1699,6 +1716,7 @@ async function proRecommend(){
     if(pick!==tf && !onlyMode) draft.fallbackFrom=tf;
     if(JL.riskBlocked(draft)){
       riskBlockTrade(draft);
+      REC_PIN=draft;
       renderTrade(draft);
       err('الصفقة مرفوضة — '+draft.riskMsg+' عدّل «مخاطرة %» أو «رأس المال» في خطة الصفقة.');
       return;
@@ -1718,6 +1736,18 @@ async function proRecommend(){
       strictSmcBlock(draft,PRO_SMC);
       renderTrade(draft);
       err('فلتر SMC الصارم: '+(draft.blockedSide==='BUY'?'شراء':'بيع')+' مش متوافق مع SMC ('+(draft.smcTrend||'—')+') — مفيش توصية.');
+      return;
+    }
+    // Several 1% trades are not 1% of risk: the sum of what is still live has a ceiling too.
+    const capHit=JL.riskCapHit(journalLoad(), draft.riskPct, planCap());
+    if(capHit){
+      riskBlockTrade(draft,'مجموع المخاطرة المفتوحة '+fmt(capHit.open)+'% + الصفقة دي '+fmt(capHit.add)+
+        '% = '+fmt(capHit.total)+'%، وده يعدّي الحد '+fmt(capHit.cap)+'%.');
+      draft.riskCap=true; draft.capOpen=capHit.open; draft.capAdd=capHit.add;
+      draft.capTotal=capHit.total; draft.capCap=capHit.cap;
+      REC_PIN=draft;
+      renderTrade(draft);
+      err('الصفقة مرفوضة — حد المخاطرة المفتوحة ('+fmt(capHit.total)+'% > '+fmt(capHit.cap)+'%). اقفل صفقة أو ارفع الحد.');
       return;
     }
     const logStart=Date.now();
@@ -1827,8 +1857,24 @@ async function aiReview(draft, o){
           final=Object.assign({},draft,{source:'rules',ai:ai,aiNoLevels:true,aiSide:final.side,aiReject:why});
         else{
           riskBlockTrade(final,why);
+          REC_PIN=final;
           renderTrade(final);
           err('صفقة الـAI مرفوضة — '+why+'.');
+          return;
+        }
+      }
+      // Only once the setup fits on its own does the sum of what is live matter: a trade that
+      // breaks the per-trade limit must say so, not be blamed on the open-risk ceiling.
+      if(final.source!=='rules' && final.entry!=null){
+        const capHit=JL.riskCapHit(journalLoad(), final.riskPct, planCap());
+        if(capHit){
+          riskBlockTrade(final,'مجموع المخاطرة المفتوحة '+fmt(capHit.open)+'% + الصفقة دي '+fmt(capHit.add)+
+            '% = '+fmt(capHit.total)+'%، وده يعدّي الحد '+fmt(capHit.cap)+'%.');
+          final.riskCap=true; final.capOpen=capHit.open; final.capAdd=capHit.add;
+          final.capTotal=capHit.total; final.capCap=capHit.cap;
+          REC_PIN=final;
+          renderTrade(final);
+          err('صفقة الـAI مرفوضة — حد المخاطرة المفتوحة ('+fmt(capHit.total)+'% > '+fmt(capHit.cap)+'%).');
           return;
         }
       }
@@ -2335,16 +2381,19 @@ function proInit(){
   }
   // Position sizing inputs: stored on the phone, never sent anywhere.
   const pp=planPrefs();
-  const balEl=proEl('planBal'), riskEl=proEl('planRisk');
+  const balEl=proEl('planBal'), riskEl=proEl('planRisk'), openEl=proEl('planOpenRisk');
   if(balEl) balEl.value=String(pp.bal);
   if(riskEl) riskEl.value=String(pp.risk);
-  [balEl,riskEl].forEach(n=>{
+  if(openEl) openEl.value=String(pp.openRisk);
+  [balEl,riskEl,openEl].forEach(n=>{
     if(!n) return;
     n.addEventListener('change',()=>{
       const p=planPrefs();
       p.bal=Math.max(10,+balEl.value||1000); p.risk=Math.min(20,Math.max(0.1,+riskEl.value||1));
+      p.openRisk=Math.min(100,Math.max(1,+((openEl&&openEl.value)||5)));
       savePlanPrefs(p); if(balEl) balEl.value=String(p.bal); if(riskEl) riskEl.value=String(p.risk);
-      renderPlan();
+      if(openEl) openEl.value=String(p.openRisk);
+      renderPlan(); journalRender();
     });
   });
   renderPlan();

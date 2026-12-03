@@ -62,6 +62,23 @@
       overRisk:bal>0&&rp>0&&riskPct>wantPct+0.02};
   }
 
+  // How much of the account is already at risk in trades that are still live.
+  function openRisk(items){
+    return (items||[]).reduce(function(a,i){
+      if(i.status!=='open'&&i.status!=='pending') return a;
+      const p=+i.riskPct||0;
+      return a + (p>0?p:0);
+    },0);
+  }
+
+  // Adding one more trade must not push the account past its open-risk cap.
+  function riskCapHit(items, newPct, cap){
+    const c=+cap; if(!(c>0)) return null;
+    const open=+openRisk(items).toFixed(2), add=+((+newPct)||0).toFixed(2);
+    if(open+add<=c+1e-9) return null;
+    return {open:open,add:add,cap:c,total:+(open+add).toFixed(2)};
+  }
+
   // A setup the plan cannot afford must never be executed.
   function riskBlocked(t){ return !!(t && t.entry!=null && t.overRisk); }
 
@@ -100,5 +117,6 @@
     return changed;
   }
 
-  return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade};
+  return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
+    openRisk, riskCapHit};
 });
