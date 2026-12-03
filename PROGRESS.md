@@ -578,3 +578,19 @@
 - حُذف مجلد `bot/` بالكامل (paper_trade.py + README.md).
 - مفيش بوت ولا تنفيذ حقيقي ولا paper scaffold — التطبيق تحليل فقط.
 - مفيش تغيير في الكود/الواجهة، لذلك مفيش نسخة cache جديدة مطلوبة.
+
+## Step 62 - إصلاح المشاكل ✅
+- health: صف «تحقق SMC» كان دايماً `warn` حتى لو متحقق — بقى `ok` عند التحقق، واسم عربي.
+- runHealth: لو السعر مش موجود/قديم بيحاول `refreshGoldTick()` قبل ما يحكم، بدل ما يعلّم أحمر غلط.
+- journal: كان `PRO_SMC` بيتحسب في `buildProContext` بعد `journalAdd`، فالتسجيل ممكن ياخد SMC قديم/فاضي. بقى بيتحسب من شموع فريم الصفقة قبل التسجيل.
+- journal: `barT` بقى من شموع فريم الصفقة نفسه (مش GATE_CANDLES) عشان الحكم على الصفقة يبقى صح حتى مع fallback.
+- journal: لو الـAI غيّر الجهة، `smcAligned/smcTrend/smcZone` بتتحدّث في السجل.
+- aiToTrade: `R:R` بقى محسوب من المستويات المتحققة (مش رقم الـAI)، و`far` بيتحسب على دخول الـAI، والثقة محدودة 0–100.
+- renderTrade: استخدام `plan.slP/tpP` مع guard بدل `t.plan.*` (منع crash لو الخطة ناقصة).
+- نصوص: «now»/«at» اتصلّحوا، وتسميات SMC بقت عربية (توافق SMC / متوافق SMC).
+- حماية `showOnboard` من localStorage المحجوب.
+- sw.js: كان ناقص `smc.js` من ASSETS (offline كان هيبوظ) — اتضاف، cache v75.
+- افتراضي H1 في fallbacks اتغيّر لـH4 (متسق مع الافتراضي والبوابة).
+- تحقق: node --check + 66 checks + اختبار متصفح محلي (health row ok، aiToTrade rr/far/conf، proRecommend مع fallback D1).
+- pro.js?v=71.
+

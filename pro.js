@@ -122,7 +122,7 @@ function applySimpleMode(on){
 }
 function toggleSimpleMode(){ applySimpleMode(!document.body.classList.contains('simple')); if(LAST_DRAFT) renderTrade(LAST_DRAFT); }
 function closeOnboard(){ const ov=proEl('onboardOverlay'); if(ov) ov.style.display='none'; try{ localStorage.setItem('market-ai-onboard-v1','1'); }catch(e){} }
-function showOnboard(){ const ov=proEl('onboardOverlay'); if(ov && !localStorage.getItem('market-ai-onboard-v1')) ov.style.display='flex'; }
+function showOnboard(){ const ov=proEl('onboardOverlay'); let seen=true; try{ seen=!!localStorage.getItem('market-ai-onboard-v1'); }catch(e){} if(ov && !seen) ov.style.display='flex'; }
 function toggleProSettings(evt){
   const ov=proEl('settingsOverlay'); if(!ov) return;
   if(evt && evt.target!==ov) return;
@@ -221,7 +221,7 @@ async function quickPrice(symbol){
 }
 async function buildProContext(withBasics=true){
   const symbol=proEl('proSymbol')?.value||'XAUUSD';
-  const interval=proEl('proInterval')?.value||'H1';
+  const interval=proEl('proInterval')?.value||'H4';
   const ctx={generated_at:new Date().toISOString().slice(0,19),instrument:symbol,timeframe:interval,mode:'ANALYSIS ONLY'};
   let livePrice=null;
   if(symbol!=='XAUUSD'){
@@ -565,7 +565,7 @@ async function gateCandles(symbol,tf){
   return {candles:null,source:'none'};
 }
 async function ensureGate(){
-  const symbol=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H1';
+  const symbol=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H4';
   const key=symbol+':'+tf;
   if(GATE_CACHE.key===key && Date.now()-GATE_CACHE.at<10*60*1000) return GATE_CACHE.data;
   if(GATE_INFLIGHT && GATE_INFLIGHT.key===key) return GATE_INFLIGHT.p;
@@ -625,7 +625,7 @@ function rulesBias(b){
 }
 function renderRules(){
   const out=proEl('rulesOut'), stamp=proEl('rulesStamp'); if(!out) return;
-  const prof=profFor(proEl('proInterval')?.value||'H1'), P=PROFILES[prof]||STRAT;
+  const prof=profFor(proEl('proInterval')?.value||'H4'), P=PROFILES[prof]||STRAT;
   const plan=planFor(GATE_CANDLES,prof);
   if(!plan){
     out.innerHTML='<p class="muted tiny">محتاج شموع مقفولة أكتر على الإعداد ده ('+(P.slow+3)+' شمعة على الأقل) عشان أحسب الإشارة.</p>';
@@ -666,7 +666,7 @@ function orderSave(m){ try{ localStorage.setItem(ORDER_KEY,JSON.stringify(m)); }
 function renderPlan(){
   const out=proEl('planOut'); if(!out) return;
   const stamp=proEl('planStamp');
-  const planProf=profFor(proEl('proInterval')?.value||'H1'), PP=PROFILES[planProf]||STRAT;
+  const planProf=profFor(proEl('proInterval')?.value||'H4'), PP=PROFILES[planProf]||STRAT;
   const plan=planFor(GATE_CANDLES,planProf);
   if(!plan){
     out.innerHTML='<p class="muted tiny">محتاج '+(PP.slow+3)+' شمعة مقفولة على الفريم ده عشان أبني الخطة.</p>';
@@ -674,7 +674,7 @@ function renderPlan(){
     return;
   }
   const r2=v=>+Number(v).toFixed(2);
-  const symbol=proEl('proSymbol')?.value||'XAUUSD', tfv=proEl('proInterval')?.value||'H1';
+  const symbol=proEl('proSymbol')?.value||'XAUUSD', tfv=proEl('proInterval')?.value||'H4';
   const step=TF_STEP[tfv]||3600;
   // When the next bar closes, measured from the clock (not from the saved bar, which
   // can be Friday's while the market is shut).
@@ -820,7 +820,7 @@ function hasTradeCall(t){
   return /\b(BUY|SELL)\b|(?:^|\s)(شراء|بيع)(?=\s|$)/i.test(t||'');
 }
 function gateBlockText(g){
-  const symbol=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H1';
+  const symbol=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H4';
   return '⛔ **بوابة الباكتيست: مفيش توصية على '+symbol+' / '+tf+'**\n'+
     (g.error?g.error:('معامل الربح '+g.pf+' · '+g.trades+' صفقة من '+g.bars+' شمعة'))+
     ' — المطلوب PF ≥ '+g.minPF+' و'+g.minTrades+' صفقة.\n'+
@@ -938,7 +938,6 @@ function smcValidated(){
   if(done.length<30) return false;
   const wins=done.filter(i=>i.r>0).length;
   const wr=wins/done.length;
-  const netR=done.reduce((a,i)=>a+(i.r||0),0);
   const gross=done.filter(i=>i.r>0).reduce((a,i)=>a+(i.r||0),0);
   const loss=Math.abs(done.filter(i=>i.r<0).reduce((a,i)=>a+(i.r||0),0));
   const pf=loss>0?gross/loss:Infinity;
@@ -958,7 +957,7 @@ function journalAdd(d){
   if(sym!=='XAUUSD' || !d || d.entry==null || !d.gate || !d.gate.pass) return null;
   const items=journalLoad(), last=items[0];
   if(last && last.tf===d.tf && last.side===d.side && last.entry===d.entry && Date.now()-last.at<2*3600*1000) return last;
-  const barT=(GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0;
+  const barT=(d.barT)||((GATE_CANDLES&&GATE_CANDLES.length)?GATE_CANDLES[GATE_CANDLES.length-1].t:0);
   const smc=PRO_SMC||null;
   const it={id:'j'+Date.now(),at:Date.now(),symbol:sym,tf:d.tf,prof:d.prof,label:d.label||'',
     kind:d.kind,side:d.side,entry:d.entry,stop:d.stop,tp:d.tp,rr:d.rr,lots:d.lots,riskAt:d.riskAt,
@@ -1021,7 +1020,7 @@ function journalRender(){
   if(st) st.innerHTML=[['مغلقة',String(done.length)],
     ['نجاح',done.length?Math.round(wins/done.length*100)+'%':'—'],
     ['صافي R',(netR>0?'+':'')+netR.toFixed(1)],
-    ['SMC-aligned', smcDone.length?(smcWins+'/'+smcDone.length+' ('+Math.round(smcWins/smcDone.length*100)+'%)'):'—']]
+    ['متوافق SMC', smcDone.length?(smcWins+'/'+smcDone.length+' ('+Math.round(smcWins/smcDone.length*100)+'%)'):'—']]
     .map(x=>'<div><b>'+esc(x[1])+'</b><span>'+x[0]+'</span></div>').join('');
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
   const chip=proEl('journalChip');
@@ -1136,14 +1135,13 @@ function renderTradeSimple(t){
     out.innerHTML='<div class="simple-hero"><div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
       '<p class="simple-sub">'+(t.gatePass===false
         ? 'لا توجد فرصة على '+esc(t.tf)+' — البوابة رفضت (PF '+esc(fmt(gate&&gate.pf))+').'
-        : 'لا توجد إشارة now — انتظر.')+'</p>'+
+        : 'لا توجد إشارة دلوقتي — انتظر.')+'</p>'+
       (t.gatePass===false?'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>':'')+
       (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
       '</div>';
     return;
   }
   const sideAr=dir==='BUY'?'شراء':'بيع';
-  const summary=sideAr+' · دخول '+fmt(t.entry)+' · وقف '+fmt(t.stop)+' · هدف '+fmt(t.tp);
   out.innerHTML='<div class="simple-hero">'+
     '<div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
     '<div class="simple-zones">'+
@@ -1151,12 +1149,12 @@ function renderTradeSimple(t){
       '<div><span>وقف</span><b class="neg">'+esc(fmt(t.stop))+'</b></div>'+
       '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
     '</div>'+
-    (PRO_SMC?'<p class="simple-reason">SMC (context, not validated): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
+    (PRO_SMC?'<p class="simple-reason">سياق SMC (مش مُتحقق منه بعد): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
     '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
       (t.far
         ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
         : '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>')+
-      '<li>ضع وقف خسارة at <b>'+esc(fmt(t.stop))+'</b>.</li>'+
+      '<li>ضع وقف خسارة عند <b>'+esc(fmt(t.stop))+'</b>.</li>'+
       '<li>هدف <b>'+esc(fmt(t.tp))+'</b>.</li>'+
       (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
     '</ol></div>'+
@@ -1181,7 +1179,7 @@ function renderTrade(t){
   const rows=[];
   rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
    if(t.source) rows.push(['المصدر',t.source==='ai'?'<b class="rec-merge ok">توليد الـAI</b>':'<b class="rec-merge part">قواعد الباكتيست</b>']);
-   if(t.smcAligned!==undefined) rows.push(['SMC alignment', t.smcAligned?'<b class="rec-merge ok">متطابق ✅</b>':'<b class="rec-merge part">غير متطابق ⚠️</b>']);
+   if(t.smcAligned!==undefined) rows.push(['توافق SMC', t.smcAligned?'<b class="rec-merge ok">متطابق ✅</b>':'<b class="rec-merge part">غير متطابق ⚠️</b>']);
   if(t.hold) rows.push(['المدة المتوقعة','~'+esc(t.hold)+' <i class="tiny">(متوسط '+esc(t.gateTrades)+' صفقة باكتيست)</i>']);
   rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF '+esc(fmt(gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
@@ -1203,8 +1201,8 @@ function renderTrade(t){
     :'<b class="rec-dir wait">مع فتح الشمعة الجديدة</b>']);
   rows.push(['الاتجاه','<b class="rec-dir '+(t.long?'buy':'sell')+'">'+esc(t.side==='BUY'?'شراء':'بيع')+'</b>']);
   rows.push(['الدخول',esc(fmt(t.entry))+(t.gap!=null&&t.kind==='pending'?(' <i class="tiny">('+(t.gap>0?'+':'')+esc(fmt(t.gap))+' من السعر)</i>'):'')]);
-  rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+esc(t.plan.slP)+'×ATR)</i>']);
-  rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+esc(t.plan.tpP)+'×ATR)</i>']);
+  rows.push(['الوقف',esc(fmt(t.stop))+' <i class="tiny">('+esc(fmt(t.dist))+'$ · '+esc(plan.slP)+'×ATR)</i>']);
+  rows.push(['الهدف',esc(fmt(t.tp))+' <i class="tiny">('+esc(plan.tpP)+'×ATR)</i>']);
   rows.push(['R:R',esc('1:'+fmt(t.rr))]);
    if(isFinite(t.conf)) rows.push(['الثقة','<b class="conf-gauge '+(t.conf>=70?'conf-high':t.conf>=45?'conf-mid':'conf-low')+'">'+esc(t.conf)+'%</b> <i class="tiny">بوابة + RSI + اتجاه + أخبار</i>']);
   rows.push(['حجم المركز',esc(((t.lots||0)).toFixed(2))+' لوت → مخاطرة '+(t.overRisk?'<b class="rec-merge bad">':'<b>')+esc(fmt(t.riskAt))+'$</b> ('+esc(fmt(t.riskPct))+'%)']);
@@ -1225,13 +1223,13 @@ function renderTrade(t){
     const sideAr=t.side==='BUY'?'شراء':'بيع';
     actionBox='<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
        '<li>'+(t.far?'<b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).':'انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').')+'</li>'+
-      '<li>ضع وقف خسارة at <b>'+esc(fmt(t.stop))+'</b>.</li>'+
+      '<li>ضع وقف خسارة عند <b>'+esc(fmt(t.stop))+'</b>.</li>'+
       '<li>هدف <b>'+esc(fmt(t.tp))+'</b> (R:R '+esc('1:'+fmt(t.rr))+').</li>'+
       (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
       '</ol></div>';
   }
   let note=t.kind==='pending'
-    ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+esc(t.plan.slP)+'×ATR والهدف '+esc(t.plan.tpP)+'×ATR — نفس قواعد الباكتيست.'
+    ? 'أمر معلّق محسوب من الشمعة المقفولة: بيكسّر RSI خط 50 على '+esc(t.tf)+'، والوقف '+esc(plan.slP)+'×ATR والهدف '+esc(plan.tpP)+'×ATR — نفس قواعد الباكتيست.'
     : 'إشارة على آخر شمعة مقفولة — التنفيذ مع فتح الشمعة الجديدة بنفس قواعد الباكتيست.';
   if(t.fallbackFrom) note='فريم '+esc(t.fallbackFrom)+' مش مجتاز البوابة، فحسبتلك الصفقة على '+esc(t.tf)+' ('+esc(t.label)+'). '+note;
   if(t.scan) note+=' · اتفحص: '+esc(t.scan);
@@ -1282,16 +1280,21 @@ function aiToTrade(ai, base, live){
     overRisk=b>0&&rp>0&&actualPct>wantPct+0.02; bal=b;
   }
   const rrCalc=hasLevels? +(Math.abs(tp-entry)/Math.abs(entry-stop)).toFixed(2) : null;
+  const atr=base.atr||0;
   return Object.assign({},base,{
     side, long, ready:bias!=='WAIT', kind,
     entry:hasLevels?+entry.toFixed(2):null,
     stop:hasLevels?+stop.toFixed(2):null,
     tp:hasLevels?+tp.toFixed(2):null,
-    dist:hasLevels?+dist.toFixed(2):0, lots, riskAt, rr:isFinite(rrIn)?rrIn:(rrCalc||base.rr),
+    dist:hasLevels?+dist.toFixed(2):0, lots, riskAt,
+    // Always show the R:R the validated levels actually produce, never the model's claim.
+    rr:hasLevels?(rrCalc||base.rr):(isFinite(rrIn)?rrIn:base.rr),
     bal, riskPct, wantPct, needBal, overRisk,
     gap:hasLevels&&isFinite(live)?+(entry-live).toFixed(2):null,
+    // Recompute "too far" against the AI entry, not the rules draft entry.
+    far:(hasLevels&&isFinite(live)&&atr>0)?Math.abs(entry-live)>2*atr:false,
     source:'ai', ai:ai,
-    conf:isFinite(Number(ai.confidence))?Number(ai.confidence):(base.conf||null)
+    conf:isFinite(Number(ai.confidence))?Math.max(0,Math.min(100,Math.round(Number(ai.confidence)))):(base.conf||null)
   });
 }
 async function proRecommend(){
@@ -1303,7 +1306,8 @@ async function proRecommend(){
   err('');
   try{
     const symbol=proEl('proSymbol')?.value||'XAUUSD';
-    const tf=proEl('proInterval')?.value||'H1';
+    const tf=proEl('proInterval')?.value||'H4';
+    PRO_SMC=null;
     // 1) The price at the moment of pressing, straight from the dealer feed.
     let live=null;
     if(symbol==='XAUUSD'&&typeof refreshGoldTick==='function'){
@@ -1343,6 +1347,10 @@ async function proRecommend(){
     const draft=drafts.filter(d=>d.entry!=null).sort(byPf)[0]||drafts.slice().sort(byPf)[0];
     if(!draft){ if(out) out.innerHTML='<p class="muted tiny">محتاج شموع أكتر على '+esc(usable[0])+' عشان أبني الصفقة.</p>'; return; }
     const pick=draft.tf, got=frames[pick], candles=got.candles;
+    // SMC must come from the frame the trade is built on, and before journalAdd writes
+    // the entry — otherwise the stored SMC alignment uses a stale/null structure.
+    try{ if(typeof SMC!=='undefined' && candles && candles.length>=30) PRO_SMC=SMC.analyze(candles); }catch(e){}
+    if(candles && candles.length) draft.barT=candles[candles.length-1].t;
     draft.scan=usable.map(function(f){ const g=frames[f].gate;
       return f+(g.label?(' '+g.label):'')+' PF '+fmt(g.pf)+(g.pass?' ✅':' ⛔'); }).join(' · ');
     if(pick!==tf) draft.fallbackFrom=tf;
@@ -1363,6 +1371,11 @@ async function proRecommend(){
     ctx.live_price=live;
     ctx.analysis_frame=pick;
     ctx.selected_frame=tf;
+    // buildProContext analyses the SELECTED frame. When the trade fell back to another
+    // frame, the AI context and the alignment check must use the trade frame's SMC.
+    if(pick!==tf){
+      try{ if(typeof SMC!=='undefined' && candles && candles.length>=30){ PRO_SMC=SMC.analyze(candles); ctx.smc=PRO_SMC; } }catch(e){}
+    }
     ctx.strategy_signal=null;
     // The model used to read the rejected selected frame's gate (H1 PF 0.82) and reject a
     // perfectly passing H4 trade, so the gate it sees is the one the trade was built on.
@@ -1401,7 +1414,10 @@ async function proRecommend(){
           row.ai=verdictAr(ai.verdict)||String(ai.bias||'').toUpperCase();
           row.aiModel=model;
           if(final.entry!=null){ row.entry=final.entry; row.stop=final.stop; row.tp=final.tp; row.side=final.side;
-            row.kind=final.kind; row.lots=final.lots; row.riskAt=final.riskAt; row.rr=final.rr; }
+            row.kind=final.kind; row.lots=final.lots; row.riskAt=final.riskAt; row.rr=final.rr;
+            row.smcAligned=final.smcAligned;
+            row.smcTrend=PRO_SMC?PRO_SMC.trend:null;
+            row.smcZone=PRO_SMC&&PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:null; }
           journalSave(saved); journalRender();
         }
       }
@@ -1661,7 +1677,7 @@ function toggleSessionAlarm(){
   tickSession();
 }
 async function proAutoAnalyze(){
-  const sym=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H1';
+  const sym=proEl('proSymbol')?.value||'XAUUSD', tf=proEl('proInterval')?.value||'H4';
   // Keep context fresh so AI sees latest market+news.
   if(!PRO_CTX || Date.now()-PRO_CTX_AT > 4*60*1000){
     try{ PRO_CTX=await buildProContext(); PRO_CTX_AT=Date.now(); refreshContext(); }catch(e){}
@@ -1736,13 +1752,18 @@ function healthRow(rows,key,val,state){ rows.push({key,val,state}); }
 async function runHealth(){
   const box=proEl('healthOut'); if(!box) return;
   box.innerHTML='<p class="muted tiny">جاري الفحص…</p>';
-  const rows=[], now=Date.now();
-  const tick=(typeof GOLD_TICK!=='undefined')?GOLD_TICK:null;
+  const rows=[];
+  let now=Date.now();
+  let tick=(typeof GOLD_TICK!=='undefined')?GOLD_TICK:null;
+  if((!tick||!tick.price||(tick.at&&now-tick.at>5*60*1000)) && typeof refreshGoldTick==='function'){
+    try{ await refreshGoldTick(); tick=(typeof GOLD_TICK!=='undefined')?GOLD_TICK:tick; }catch(e){}
+  }
+  now=Date.now();
   if(tick&&tick.price&&tick.at){
     const age=Math.round((now-tick.at)/1000);
     healthRow(rows,'السعر',fmt(tick.price)+' $ · '+(tick.source||'—')+' · '+age+'ث',age<=120?'ok':age<=600?'warn':'bad');
   }else healthRow(rows,'السعر','مش متاح','bad');
-  const tf=proEl('proInterval')?.value||'H1';
+  const tf=proEl('proInterval')?.value||'H4';
   try{
     const got=await gateCandles('XAUUSD',tf), cs=got.candles||[], last=cs.length?cs[cs.length-1]:null;
     const age=last?Math.round((now-last.t*1000)/60000):null;
@@ -1770,7 +1791,8 @@ async function runHealth(){
   const sw=(typeof navigator!=='undefined'&&navigator.serviceWorker)?navigator.serviceWorker.controller:null;
   healthRow(rows,'PWA',sw?'مثبّت ونشط':'مش مثبّت — أعد فتح الرابط',sw?'ok':'warn');
   const smcV=smcValidated();
-  healthRow(rows,'SMC validation', smcV?'validated ✅ (30+ aligned trades, PF≥1.5)':'collecting data ('+journalLoad().filter(i=>i.r!==null&&i.smcAligned).length+'/30)','warn');
+  const smcDone=journalLoad().filter(i=>i.r!==null&&i.status!=='expired'&&i.smcAligned).length;
+  healthRow(rows,'تحقق SMC', smcV?'متاح ✅ — '+smcDone+' صفقة متطابقة · PF≥1.5':'بيجمع بيانات ('+smcDone+'/30)',smcV?'ok':'warn');
   try{
     const r=await fetch(location.href,{method:'HEAD',cache:'no-store'});
     const d=r.headers.get('date'), diff=d?Math.abs(Date.now()-new Date(d).getTime()):null;
@@ -1817,7 +1839,7 @@ function proInit(){
   proRenderChat();
   // A saved recommendation belongs to one instrument/timeframe — never show it on another.
   const savedRec=proLoadRec();
-  const curSym=proEl('proSymbol')?.value||'XAUUSD', curTf=proEl('proInterval')?.value||'H1';
+  const curSym=proEl('proSymbol')?.value||'XAUUSD', curTf=proEl('proInterval')?.value||'H4';
   if(savedRec && (savedRec.symbol!==curSym || savedRec.tf!==curTf)){
     try{ localStorage.removeItem(PRO_REC_KEY); }catch(e){}
     renderRec(null);
@@ -1863,13 +1885,13 @@ function proInit(){
       const prefs=proPrefs();
       prefs.symbol=proEl('proSymbol')?.value; prefs.interval=proEl('proInterval')?.value;
       prefs.model=proEl('proModel')?.value; prefs.mode=proEl('proMode')?.value||'auto'; proSavePrefs(prefs);
-      localStorage.removeItem(proSignalKey(prefs.symbol||'XAUUSD',prefs.interval||'H1'));
+      localStorage.removeItem(proSignalKey(prefs.symbol||'XAUUSD',prefs.interval||'H4'));
     });
   });
   // Changing instrument/timeframe must rebuild context and re-run the gate.
   [proEl('proSymbol'),proEl('proInterval')].forEach(n=>{
     if(n) n.addEventListener('change',()=>{
-      PRO_CANDLES=null; PRO_CANDLES_RAW=null; PRO_CANDLES_TF=null; GATE_CACHE={key:'',at:0,data:null}; PRO_CTX=null;
+      PRO_CANDLES=null; PRO_CANDLES_RAW=null; PRO_CANDLES_TF=null; GATE_CACHE={key:'',at:0,data:null}; PRO_CTX=null; PRO_SMC=null;
       try{ localStorage.removeItem(PRO_REC_KEY); }catch(e){}
       renderRec(null);
       refreshContext();
