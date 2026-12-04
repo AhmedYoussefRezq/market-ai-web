@@ -502,7 +502,7 @@ function gateFromCandles(cs,symbol,tf,source,prof){
   OOS[tf]=Object.assign({at:Date.now()},gf.oos);
   return {symbol,tf,prof:key,label:P.label||null,
     pass:gf.pass,checks:gf.checks,reasons:gf.reasons,
-    trades:stats.trades,pf:stats.profit_factor,pfNet:gf.pfNet,stressPf:gf.stressPf,
+    trades:stats.trades,pf:stats.profit_factor,pfNet:gf.pfNet,stressPf:gf.stressPf,oosNet:gf.oosNet,
     oos:gf.oos,wf:gf.wf,
     win_rate:stats.win_rate,max_dd:stats.max_dd,
     total_r:stats.total_r,avg_bars:stats.avg_bars,hold:holdLabel(stats.avg_bars,tf),sl:P.sl,tp:P.tp,
@@ -645,6 +645,8 @@ function renderGate(g){
       (g.wf?(' · شرائح '+esc(g.wf.passed)+'/'+esc(g.wf.total)):'')+
       (g.hold?(' · متوسط صفقة '+esc(g.hold)):'')+' · '+
       (g.full?esc(g.bars)+' من '+esc(g.full)+' شمعة جلسة':esc(g.bars)+' شمعة')))+
+    (!g.pass && !g.error && g.oosNet!=null
+      ?(' · <i>الرفض '+(g.oosNet<0?'منع خسارة ':'ضيّع ')+esc(fmt(Math.abs(+g.oosNet).toFixed(1)))+'R خارج العيّنة</i>'):'')+
     (src?(' · <i>'+esc(src)+(g.at?' · '+esc(ageLabel(g.at)):'')+'</i>'):'')+
     (g.pass?'':(' <i>المطلوب: '+esc(reasons.length?reasons.slice(0,3).join(' · ')+(reasons.length>3?' …':''):('PF صافي ≥ '+g.minPF+' و'+g.minTrades+' صفقة'))+'</i>'));
 }
@@ -1180,7 +1182,7 @@ function journalRender(){
     gConf=grp(done.filter(i=>isAi(i.source)&&i.frameConflict)),
     gClean=grp(done.filter(i=>isAi(i.source)&&!i.frameConflict));
   const openPct=JL.openRisk(items), capPct=planCap();
-  const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf))+'</span></div>'):''; };
+  const jline=function(label,g){ return g.n?('<div class="jcmp-row"><span>'+esc(label)+'</span><span>'+esc(g.n+' صفقة · '+g.rate+'% نجاح · PF '+pfS(g.pf)+' · '+(g.net/g.n).toFixed(2)+'R/صفقة')+'</span></div>'):''; };
   // Live vs backtest, per frame: the gate cannot keep approving a frame the journal says loses.
   const drifts=JL.driftByFrame(items,cost,DRIFT_OPTS).filter(d=>d.n>=5);
   const driftHtml=drifts.length
@@ -1235,6 +1237,8 @@ function journalRender(){
        '<span class="jcmp-note">'+esc(cverd.note)+'</span></div>')
     : ('<div class="jcmp"><b>هل «الثقة» بتتوقع النتيجة؟</b><span class="jcmp-note">'+
        esc('الرقم بقى بيتسجل مع كل صفقة — أول ما تتقفل صفقات هقدر أقولك بيفرّق ولا لأ.')+'</span></div>');
+  const aiAll=grp(done.filter(i=>i.source==='ai_adjust'||i.source==='ai_accept'));
+  const lv=JL.levelVerdict(aiAll,gRules);
   const cmp=(gAdj.n||gAcc.n||gRules.n||gConf.n)
     ? ('<div class="jcmp"><b>مين الأفضل: مستويات الـAI مقابل القواعد</b>'+
        jline('AI عدّل/حدّد المستويات',gAdj)+jline('AI قبل مستويات القواعد كما هي',gAcc)+
@@ -1242,9 +1246,21 @@ function journalRender(){
        jline('غير مسجّل (صفقات قديمة)',gOld)+
        '<b>الـAI وتوافق الفريمات</b>'+
        jline('AI متعارض مع الفريمات',gConf)+jline('AI متوافق',gClean)+
+       '<div class="jcmp-row"><span>الحكم</span><span>'+esc(lv.note)+'</span></div>'+
        '<span class="jcmp-note">'+esc(Math.min(gAdj.n+gAcc.n,gRules.n)<10
          ?'العيّنة صغيرة — الفرق بين المجموعات مش دال قبل ~30 صفقة مغلقة في كل مجموعة.'
          :'الفرق اللي يستاهل الثقة محتاج ~30 صفقة مغلقة في كل مجموعة، مش أقل.')+'</span></div>')
+    : '';
+  // The trades' own path, not just their outcomes: an edge can be real and still lose money
+  // because the stop sits inside the noise or the target is out of reach.
+  const ex=JL.excursionStats(done);
+  const exHtml=ex.n
+    ? ('<div class="jcmp"><b>جوّه الصفقة: أقصى ربح وأقصى انحراف (MAE/MFE)</b>'+
+       '<div class="jcmp-row"><span>متوسط أقصى ربح</span><span>'+esc('+'+ex.mfe+'R · وسيط '+ex.mfeMed+'R')+'</span></div>'+
+       '<div class="jcmp-row"><span>متوسط أقصى انحراف</span><span>'+esc(ex.mae+'R · وسيط '+ex.maeMed+'R')+'</span></div>'+
+       (ex.losers?('<div class="jcmp-row'+(ex.losersTo1RPct>=40?' warn':'')+'"><span>خسائر وصلت +1R قبل الخسارة</span><span>'+esc(ex.losersTo1R+'/'+ex.losers+' ('+ex.losersTo1RPct+'%)')+'</span></div>'):'')+
+       (ex.winners?('<div class="jcmp-row"><span>كسبانين رجعوا -0.5R قبل الربح</span><span>'+esc(ex.winnersDipped+'/'+ex.winners+' ('+ex.winnersDippedPct+'%)')+'</span></div>'):'')+
+       '<span class="jcmp-note">'+esc(ex.note)+'</span></div>')
     : '';
   if(st) st.innerHTML=[['مغلقة',String(done.length)],
     ['نجاح',done.length?Math.round(wins/done.length*100)+'%':'—'],
@@ -1260,7 +1276,7 @@ function journalRender(){
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+driftHtml+oosHtml+wfHtml+chtml;
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+exHtml+driftHtml+oosHtml+wfHtml+chtml;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }
@@ -1285,9 +1301,9 @@ function journalRender(){
 function journalExport(){
   const items=journalLoad();
   if(!items.length){ err('السجل فاضي.'); return; }
-  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','gate_pf_net','conf','conf_src','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd'];
+  const head=['at','tf','side','kind','entry','stop','target','rr','lots','risk_usd','risk_pct','gate_pf','gate_pf_net','conf','conf_src','ai','source','frame_conflict','status','R','cost_R','net_R','pnl_usd','MAE_R','MFE_R'];
   const rows=items.map(i=>[new Date(i.at).toISOString(),i.tf,i.side,i.kind,i.entry,i.stop,i.tp,i.rr,i.lots,i.riskAt,i.riskPct,i.gatePf,i.gatePfNet,i.conf,i.confSrc||'',i.ai,
-    i.source||'',i.frameConflict?1:0,i.status,i.r,tradeCostR(i),(i.r==null?'':+(i.r-tradeCostR(i)).toFixed(3)),i.pnl]);
+    i.source||'',i.frameConflict?1:0,i.status,i.r,tradeCostR(i),(i.r==null?'':+(i.r-tradeCostR(i)).toFixed(3)),i.pnl,i.mae,i.mfe]);
   const csv='\ufeff'+[head].concat(rows).map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   downloadText('market-ai-journal.csv',csv,'text/csv');
 }
@@ -1939,7 +1955,7 @@ async function aiReview(draft, o){
     // The model used to read the rejected selected frame's gate (H1 PF 0.82) and reject a
     // perfectly passing H4 trade, so the gate it sees is the one the trade was built on.
     ctx.quality_gate={pass:draft.gate.pass,pf:draft.gate.pf,pfNet:draft.gate.pfNet,
-      stressPf:draft.gate.stressPf,trades:draft.gate.trades,mdd:draft.gate.max_dd,
+      stressPf:draft.gate.stressPf,trades:draft.gate.trades,mdd:draft.gate.max_dd,oosNet:draft.gate.oosNet,
       oos:draft.gate.oos?{level:draft.gate.oos.level,pf:draft.gate.oos.oosPf,n:draft.gate.oos.oosN}:null,
       wf:draft.gate.wf?{level:draft.gate.wf.level,passed:draft.gate.wf.passed,total:draft.gate.wf.total}:null,
       failed:(draft.gate.reasons||[]),
@@ -1955,7 +1971,7 @@ async function aiReview(draft, o){
          side:draft.side,kind:draft.kind,entry:draft.entry,stop:draft.stop,target:draft.tp,
          rr:draft.rr,atr:draft.atr,rsi:draft.rsi,lots:draft.lots,risk_usd:draft.riskAt,
          live_price:draft.live,gap_from_live:draft.gap,gate:{pass:draft.gate.pass,pf:draft.gate.pf,
-           pfNet:draft.gate.pfNet,stressPf:draft.gate.stressPf,trades:draft.gate.trades,
+           pfNet:draft.gate.pfNet,stressPf:draft.gate.stressPf,trades:draft.gate.trades,oosNet:draft.gate.oosNet,
            oos:draft.gate.oos?draft.gate.oos.level:null,wf:draft.gate.wf?draft.gate.wf.level:null}};
     const q='السياق فيه trade_draft و ctx.smc (SMC/ICT: trend, BOS/CHoCH, order blocks, FVG, liquidity, premium/discount, kill zone). استخدم ctx.smc لتحديد bias/entry/stop/target. الأخبار (web_search) تؤثر على bias.  محسوب من قواعد الباكتيست على الشموع المقفولة، وlive_price هو سعر البروكر وقت الضغط. أنت من يحدد الصفقة. استخدم trade_draft (قراءة قواعد) كمرجع، لكن اقترح مستوياتك الخاصة (entry/stop/targets) مع سبب رقمي. إذا اعتمدت مستويات القواعد، انسخها كما هي. ctx.frames فيه كل فريم اتفحص بنفس البوابة (اتجاه + PF صافي/إجهاد/خارج العيّنة/شرائح + RSI/ATR) وctx.confluence ملخص توافقهم وctx.track_record أداء السجل الحقيقي — راجعهم، ولو رأيك يعارض فريمين مجتازين أو أكتر لازم سبب رقمي من الأخبار أو SMC في conditions. entry must be within 1 ATR of live_price; if no valid near entry, return WAIT with empty levels. راجع بالأرقام: هل الاتجاه متوافق مع EMA السريعة/البطيئة للإعداد (trade_draft.profile) وRSI؟ هل الوقف والهدف منطقيين مقابل ATR والأخبار؟ أرجع JSON فقط بالحقول: bias (BUY أو SELL أو WAIT)، verdict (واحدة من الكلمات دي بالظبط: اعتمد أو عدّل أو استنى)، entry، stop، targets (مصفوفة)، rr، conditions (سبب رقمي مختصر)، risk. احكم على quality_gate المرفق لأنه بتاع فريم الصفقة نفسه (trade_draft.frame) ومتقارنوش بفريم تاني. لو اعتمدت انسخ أرقام trade_draft كما هي. لو عدّلت اكتب الأرقام الجديدة واذكر السبب الرقمي في conditions. لو الدخول أمر معلّق اذكر ده في conditions. ممنوع وعود ربح.';
     const messages=[{role:'system',content:PRO_SYSTEM+' أرجع JSON فقط بالحقول المطلوبة، بدون أي نص إضافي.'},

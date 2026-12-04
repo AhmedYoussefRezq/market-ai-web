@@ -894,3 +894,11 @@
 - تحقق: `verify_journal` 243 فحص (نجاح كامل + كل فحص فاشل لوحده + إجهاد + OOS fail/sample + شرائح mixed/sample + ضعف التكلفة) · `verify_strategy` 66/66 · `test_telegram_alert` 64/64 · H1 لسه مرفوض (PF صافي 0.77، خارج 0.88، 0/3 شرائح)، H4 (1.36/1.30/ok/3-3) وD1 (2.14/2.10/ok/3-3) عدّوا.
 - journal_logic.js?v=2، pro.js?v=99، cache v103.
 - **نُشر**: commit `b3831c8` مدفوع على main؛ GitHub Actions `verify` ✅ و`pages build and deployment` ✅؛ الموقع الحي بيرجّع `journal_logic.js?v=2`، `pro.js?v=99`، والكاش `market-ai-web-v103`، و`gateFull`/`stressCost` موجودين في الملف المنشور.
+
+## Step 95 - قياس جوّه الصفقة + تقييم مستويات الـAI + جودة الرفض ✅
+1. `judgeStep`: بيسجل `mae`/`mfe` لكل صفقة (أقصى انحراف وأقصى ربح من الدخول بالـR). شمعة الدخول مستبعدة (الهاي/اللو ممكن يكونوا قبل التنفيذ)، وشمعة ضربت الوقف ما بتتحسبش جهتها المواتية، والفائز بيتسجل على هدفه.
+2. `excursionStats`: متوسط/وسيط MFE وMAE + نسبة الخسائر اللي وصلت +1R + نسبة الكسبانين اللي رجعوا -0.5R، مع حكم نصي بعد 20 صفقة (هدف بعيد / وقف ضيق / متوازن).
+3. `levelVerdict`: مقارنة صافي R/صفقة بين مستويات الـAI والقواعد (10 صفقات لكل مجموعة، وفرق أقل من 0.05R مش حكم).
+4. `gateFull` بيرجّع `oosNet` (صافي R للنص التاني) → الكارت بيقول «الرفض منع خسارة X R خارج العيّنة» أو «ضيّع X R».
+5. اللوحة: بلوك MAE/MFE + حكم الـAI + R/صفقة لكل مجموعة + CSV فيه `MAE_R`/`MFE_R`.
+6. تحقق: `verify_journal` 269/269 (BUY/SELL/stop-first/انتهاء/إحصاء/وسيط/حكم AI/oosNet) · `verify_strategy` 66/66 · `test_telegram_alert` 64/64. النسخ: journal_logic.js?v=3، pro.js?v=100، cache v104.

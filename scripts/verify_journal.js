@@ -647,6 +647,75 @@ const C = { spread: 0.3, commission: 0 };
   const alert = fs.readFileSync(path.join(__dirname, '..', 'alerts', 'check.js'), 'utf8');
   ok('the app and the cloud alert call the same full gate',
     pro.indexOf('JL.gateFull') > 0 && alert.indexOf('JL.gateFull') > 0, 'pro.js / alerts/check.js');
+
+  near('the gate reports out-of-sample net R', g.oosNet,
+    JL.netPf(JL.oosTrades(good, bars[30].t, true), { spread: 0.3 }, { riskUsd: 10 }).net, 1e-9);
+  ok('a losing second half shows as negative OOS R', ob.oosNet < 0, String(ob.oosNet));
+}
+
+/* ---------- 13) inside the trade: MAE/MFE and AI level verdict ---------- */
+{
+  const jt = (o) => Object.assign({ id: 'j', tf: 'H4', side: 'BUY', entry: 100, stop: 95, tp: 110, rr: 2,
+    lots: 0.01, riskAt: 10, bf: 1, barT: 100, lastBarT: 100, entered: false, status: 'pending',
+    r: null, pnl: null, closedAt: null }, o || {});
+  const bar2 = (t, h, l) => ({ t, h, l, c: (h + l) / 2 });
+
+  const b1 = jt();
+  JL.judgeStep(b1, [bar2(160, 104, 98)], { H4: 3 });
+  eq('the entry bar does not invent excursions', [b1.mae, b1.mfe], [0, 0]);
+  JL.judgeStep(b1, [bar2(220, 106, 97)], { H4: 3 });
+  eq('adverse and favourable travel are measured in R', [b1.mae, b1.mfe], [-0.6, 1.2]);
+  JL.judgeStep(b1, [bar2(280, 111, 99)], { H4: 3 });
+  eq('a winner records the target as its best excursion',
+    [b1.status, b1.mae, b1.mfe], ['win', -0.6, 2]);
+
+  const b2 = jt();
+  JL.judgeStep(b2, [bar2(160, 104, 98)], { H4: 3 });
+  JL.judgeStep(b2, [bar2(220, 110, 95)], { H4: 3 });
+  eq('a bar that hits both levels is a loss, not a lucky win',
+    [b2.status, b2.r, b2.mae, b2.mfe], ['loss', -1, -1, 0]);
+
+  const s1 = jt({ side: 'SELL', entry: 100, stop: 105, tp: 90 });
+  JL.judgeStep(s1, [bar2(160, 102, 97)], { H4: 3 });
+  JL.judgeStep(s1, [bar2(220, 103, 94)], { H4: 3 });
+  eq('SELL excursions have the right sign', [s1.mae, s1.mfe], [-0.6, 1.2]);
+  JL.judgeStep(s1, [bar2(280, 101, 89)], { H4: 3 });
+  eq('a SELL winner records the target as its best excursion',
+    [s1.status, s1.mfe], ['win', 2]);
+
+  const e1 = jt();
+  JL.judgeStep(e1, [bar2(160, 99.5, 98.5)], { H4: 1 });
+  eq('an untriggered trade expires without excursions',
+    [e1.status, e1.mae, e1.mfe], ['expired', null, null]);
+
+  const mkEx = (r, mae, mfe) => ({ status: r > 0 ? 'win' : 'loss', r: r, mae: mae, mfe: mfe });
+  const exSet = [];
+  for (let i = 0; i < 3; i++) exSet.push(mkEx(-1, -1, 1.5));
+  for (let i = 0; i < 2; i++) exSet.push(mkEx(-1, -1, 0.2));
+  for (let i = 0; i < 4; i++) exSet.push(mkEx(2, -0.6, 2));
+  exSet.push(mkEx(2, -0.1, 2));
+  const exs = JL.excursionStats(exSet);
+  eq('excursion stats count both sides', [exs.n, exs.losers, exs.winners], [10, 5, 5]);
+  eq('losers that first reached +1R are counted', [exs.losersTo1R, exs.losersTo1RPct], [3, 60]);
+  eq('winners that dipped are counted', [exs.winnersDipped, exs.winnersDippedPct], [4, 80]);
+  eq('excursion stats stay a sample under 20 trades', exs.enough, false);
+  ok('the sample note asks for more trades', exs.note.indexOf('20') >= 0, exs.note);
+  near('average MFE is in R', exs.mfe, 1.49, 0.01);
+  near('average MAE is in R', exs.mae, -0.75, 0.01);
+  eq('median handles even counts', JL.median([1, 3]), 2);
+  eq('median handles odd counts', JL.median([1, 2, 9]), 2);
+  const exb = JL.excursionStats(exSet.concat(exSet));
+  eq('20 trades are enough to read the verdict', exb.enough, true);
+  ok('a far target is called out', exb.note.indexOf('الهدف بعيد') >= 0, exb.note);
+  eq('an empty journal has no excursions', JL.excursionStats([]).n, 0);
+
+  const lvAi = JL.levelVerdict({ n: 10, net: 20 }, { n: 10, net: 5 });
+  eq('the AI can win the comparison', [lvAi.enough, lvAi.better], [true, 'ai']);
+  near('the comparison is net R per trade', lvAi.aiPer, 2);
+  eq('the rules can win too', JL.levelVerdict({ n: 10, net: 2 }, { n: 10, net: 8 }).better, 'rules');
+  eq('a tiny difference is not a verdict',
+    JL.levelVerdict({ n: 10, net: 10 }, { n: 10, net: 9.6 }).better, null);
+  eq('the comparison waits for samples', JL.levelVerdict({ n: 9, net: 20 }, { n: 10, net: 1 }).enough, false);
 }
 
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');

@@ -385,27 +385,122 @@
     expire=expire||{};
     if(!bars||!bars.length) return false;
     const bf=(isFinite(it.bf)&&it.bf>0)?it.bf:1;
+    const risk=Math.abs((+it.entry||0)-(+it.stop||0));
     let changed=false, seen=0;
     for(const b of bars){
       if(!b || !(b.t>(it.lastBarT||it.barT))) continue;
       seen++;
       const hi=b.h*bf, lo=b.l*bf;
+      let enteredNow=false;
       if(!it.entered){
         const touch=(it.side==='BUY')?hi>=it.entry:lo<=it.entry;
         if(!touch){ it.lastBarT=b.t; changed=true; continue; }
         it.entered=true; it.status='open'; it.enteredAt=b.t;
+        it.mae=0; it.mfe=0; enteredNow=true;
       }
       // Stop first: one bar that hits both is a loss, not a win.
       const stopHit=(it.side==='BUY')?lo<=it.stop:hi>=it.stop;
       const tpHit=(it.side==='BUY')?hi>=it.tp:lo<=it.tp;
-      if(stopHit){ it.status='loss'; it.r=-1; it.pnl=-(it.riskAt||0); it.closedAt=b.t; changed=true; break; }
-      if(tpHit){ it.status='win'; it.r=+(it.rr||2); it.pnl=(it.rr||2)*(it.riskAt||0); it.closedAt=b.t; changed=true; break; }
+      // How far price travelled against and in favour of the trade, in R from the entry.
+      // The entry bar is skipped: its high/low can predate the fill, so counting it would
+      // invent excursions that never happened after the trade existed.
+      if(!enteredNow && risk>0){
+        const adv=it.side==='BUY'?(lo-(+it.entry))/risk:((+it.entry)-hi)/risk;
+        const fav=it.side==='BUY'?((hi-(+it.entry))/risk):((+it.entry)-lo)/risk;
+        it.mae=Math.min(isFinite(it.mae)?it.mae:0, adv, 0);
+        // A bar that hit the stop could have touched both levels in either order, so the
+        // favourable side of that bar is not counted. The target is the only clean win.
+        if(!stopHit) it.mfe=Math.max(isFinite(it.mfe)?it.mfe:0, fav, 0);
+      }
+      if(stopHit){
+        it.status='loss'; it.r=-1; it.pnl=-(it.riskAt||0); it.closedAt=b.t;
+        it.mae=Math.min(isFinite(it.mae)?it.mae:-1,-1);
+        it.mfe=Math.max(isFinite(it.mfe)?it.mfe:0,0);
+        changed=true; break;
+      }
+      if(tpHit){
+        it.status='win'; it.r=+(it.rr||2); it.pnl=(it.rr||2)*(it.riskAt||0); it.closedAt=b.t;
+        // A winner's best excursion is the target it actually paid: the bar's high can be
+        // beyond it, but the trade was closed at the target.
+        it.mfe=+(it.rr||2);
+        it.mae=Math.min(isFinite(it.mae)?it.mae:0,0);
+        changed=true; break;
+      }
       it.lastBarT=b.t; changed=true;
     }
     if(!it.entered && it.status==='pending' && seen>=(expire[it.tf]||24)){
       it.status='expired'; it.r=0; it.closedAt=it.lastBarT||it.barT; changed=true;
     }
+    if(it.entered){
+      if(isFinite(it.mae)) it.mae=+it.mae.toFixed(3);
+      if(isFinite(it.mfe)) it.mfe=+it.mfe.toFixed(3);
+    }
     return changed;
+  }
+
+  function median(list){
+    if(!list.length) return null;
+    const s=list.slice().sort(function(a,b){ return a-b; }), m=Math.floor(s.length/2);
+    return s.length%2?s[m]:+((s[m-1]+s[m])/2).toFixed(3);
+  }
+
+  // What happened inside the trades, not just how they ended: how far each one went
+  // against the entry (MAE) and in favour (MFE), in R. A losing trade that first reached
+  // +1R says the target was too far or the stop should have moved; a winner that dipped
+  // -0.5R says the entry or the stop is too tight for the noise it has to survive.
+  function excursionStats(items){
+    const done=(items||[]).filter(function(i){
+      return i && i.r!=null && i.status!=='expired' && i.status!=='pending' &&
+        i.status!=='open' && isFinite(+i.mae) && isFinite(+i.mfe);
+    });
+    const n=done.length;
+    if(!n) return {n:0, enough:false, mfe:null, mae:null, mfeMed:null, maeMed:null,
+      losers:0, losersTo1R:0, losersTo1RPct:0, winners:0, winnersDipped:0, winnersDippedPct:0,
+      note:'مفيش صفقات مغلقة فيها قياس انحراف لسه.'};
+    const mfes=done.map(function(i){ return +i.mfe; });
+    const maes=done.map(function(i){ return +i.mae; });
+    const avg=function(a){ return a.reduce(function(x,y){ return x+y; },0)/a.length; };
+    const losers=done.filter(function(i){ return +i.r<0; });
+    const winners=done.filter(function(i){ return +i.r>0; });
+    const to1R=losers.filter(function(i){ return +i.mfe>=1; });
+    const dipped=winners.filter(function(i){ return +i.mae<=-0.5; });
+    const pct=function(a,b){ return b?Math.round(a/b*100):0; };
+    const enough=n>=20;
+    let note='محتاج 20 صفقة مغلقة قبل ما نقرأ الأرقام دي كدليل.';
+    if(enough){
+      const lp=pct(to1R.length,losers.length), wp=pct(dipped.length,winners.length);
+      note = lp>=40
+        ? ('الهدف بعيد: '+lp+'% من الخسائر وصلت +1R قبل ما تنقلب — أول حاجة تختبر هي نقل الوقف للتعادل عند 1R.')
+        : (wp>=60
+          ? (wp+'% من الكسبانين رجعوا -0.5R قبل الربح — الدخول أو الوقف محتاج مساحة أكبر.')
+          : 'الوقف والهدف متوازنين على العينة دي — مفيش دليل على تغييرهم.');
+    }
+    return {n:n, enough:enough,
+      mfe:+avg(mfes).toFixed(2), mae:+avg(maes).toFixed(2),
+      mfeMed:median(mfes), maeMed:median(maes),
+      losers:losers.length, losersTo1R:to1R.length, losersTo1RPct:pct(to1R.length,losers.length),
+      winners:winners.length, winnersDipped:dipped.length, winnersDippedPct:pct(dipped.length,winners.length),
+      note:note};
+  }
+
+  // Do the AI's levels actually beat the rules on the trades that closed? PF alone hides a
+  // difference in position size, so this compares net R per trade — the one number that can
+  // be averaged across trades of different risk.
+  function levelVerdict(ai, rules, opts){
+    const o=opts||{}, minN=o.minTrades||10;
+    const a=ai||{}, r=rules||{};
+    if((+a.n||0)<minN || (+r.n||0)<minN) return {enough:false, better:null, aiPer:null, rulesPer:null,
+      note:'مقارنة مستويات الـAI محتاجة '+minN+' صفقة مغلقة في كل مجموعة على الأقل.'};
+    const aPer=(+a.net||0)/a.n, rPer=(+r.net||0)/r.n;
+    const diff=+(aPer-rPer).toFixed(3);
+    const better=Math.abs(diff)<0.05?null:(diff>0?'ai':'rules');
+    const note=better===null
+      ? ('مفيش فرق يستاهل — مستويات الـAI والقواعد شبه بعض ('+aPer.toFixed(2)+' مقابل '+rPer.toFixed(2)+'R/صفقة).')
+      : (better==='ai'
+        ? ('مستويات الـAI أحسن: '+aPer.toFixed(2)+' مقابل '+rPer.toFixed(2)+'R/صفقة على العينة دي.')
+        : ('مستويات القواعد أحسن: '+rPer.toFixed(2)+' مقابل '+aPer.toFixed(2)+'R/صفقة — مراجعة الـAI مش بتضيف على العينة دي.'));
+    return {enough:true, better:better, aiPer:+aPer.toFixed(3), rulesPer:+rPer.toFixed(3),
+      diff:diff, note:note};
   }
 
   // Costs a gate must survive, not the costs the user happens to have typed in: double the
@@ -457,7 +552,7 @@
     ];
     const reasons=checks.filter(function(c){ return !c.ok; }).map(function(c){ return c.label; });
     return {pass:reasons.length===0, checks:checks, reasons:reasons, net:net, stress:stress,
-      oos:oos, wf:wf, pfNet:net.pf, stressPf:stress.pf,
+      oos:oos, wf:wf, pfNet:net.pf, stressPf:stress.pf, oosNet:late.net,
       pf:b.pf, trades:b.trades, max_dd:dd, dd:dd, recent:b.recent,
       minPF:minPF, minTrades:minTrades, maxDD:maxDD, minStressPf:minStress};
   }
@@ -465,5 +560,5 @@
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
     refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf, oosTrades, oosVerdict,
-    wfSplit, wfVerdict, gateFull, stressCost};
+    wfSplit, wfVerdict, gateFull, stressCost, excursionStats, levelVerdict, median};
 });
