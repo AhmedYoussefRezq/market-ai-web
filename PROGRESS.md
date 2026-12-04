@@ -893,3 +893,4 @@
 - **`journalAdd`** بيسجل `gateV:2` مع `gatePfNet` (الصفقات القديمة تفضل زي ما هي).
 - تحقق: `verify_journal` 243 فحص (نجاح كامل + كل فحص فاشل لوحده + إجهاد + OOS fail/sample + شرائح mixed/sample + ضعف التكلفة) · `verify_strategy` 66/66 · `test_telegram_alert` 64/64 · H1 لسه مرفوض (PF صافي 0.77، خارج 0.88، 0/3 شرائح)، H4 (1.36/1.30/ok/3-3) وD1 (2.14/2.10/ok/3-3) عدّوا.
 - journal_logic.js?v=2، pro.js?v=99، cache v103.
+- **نُشر**: commit `b3831c8` مدفوع على main؛ GitHub Actions `verify` ✅ و`pages build and deployment` ✅؛ الموقع الحي بيرجّع `journal_logic.js?v=2`، `pro.js?v=99`، والكاش `market-ai-web-v103`، و`gateFull`/`stressCost` موجودين في الملف المنشور.
