@@ -931,3 +931,4 @@
 3. `renderTrade` بيطلع صف «الإثبات الحي» في الكارت (قبل صف البوابة) بيتكتب من نفس الدالة — مش حساب منفصل.
 4. اختبارات: 274/274 في `verify_journal` (فاضي / عينة أولية / ok / fail / watch) · 66/66 · 64/64 التلغرام.
 5. النسخ: journal_logic.js?v=4، pro.js?v=103، cache v107.
+- **نُشر**: commit `64ae5ba` مدفوع على main؛ GitHub Actions `verify` ✅ و`pages build and deployment` ✅؛ الموقع الحي بيرجّع `journal_logic.js?v=4` و`pro.js?v=103` والكاش `market-ai-web-v107`. `JL.proofProgress` موجود في النسخة المنشورة وتفحّمت الصفحة مرة وحدة وأثباتت إن السجل الفارغ بيطلع `sample`.
