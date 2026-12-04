@@ -1270,7 +1270,11 @@ function journalRender(){
     (cost.commission?('عمولة '+fmt(cost.commission)+'$'):'')+(cost.spread||cost.commission?'':'(مفيش تكاليف مضبوطة)')+
     (costAvg>0?(' ≈ '+fmt(costAvg)+'R متوسط'):'')+
     ' · مخاطرة مفتوحة '+fmt(openPct)+'% من حد '+fmt(capPct)+'%'+
-    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>'+cmp+exHtml+driftHtml+oosHtml+wfHtml+chtml;
+    (need?' — اجمع 30 صفقة قبل الحكم.':' — قارن بالأداء الحقيقي، مش بس الباكتيست.'))+'</span></div>';
+  // The comparisons and proof blocks are the deep detail; they live inside the journal's
+  // collapsible section so the always-visible part stays a short scoreboard.
+  const an=proEl('journalAnalysis');
+  if(an) an.innerHTML=cmp+exHtml+driftHtml+oosHtml+wfHtml+chtml;
   const bnote=proEl('backupNote');
   if(bnote) bnote.textContent=backupNoteText(items);
   if(!items.length){ box.innerHTML='<p class="muted tiny">لسه مفيش توصيات مسجّلة. اضغط «توليد» عشان أول صفقة تتحفظ هنا.</p>'; return; }

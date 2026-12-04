@@ -111,14 +111,13 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
   box-shadow:0 0 0 3px rgba(108,140,255,.18)}
 .toolbar .icon-btn{margin-inline-start:auto;background:var(--panel2)}
 
-/* workspace */
-.workspace{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px;
-  padding:12px 20px}
-.rail{display:flex;flex-direction:column;gap:12px;min-height:0;overflow-y:auto;padding-inline-end:2px}
-.rail::-webkit-scrollbar,.chat::-webkit-scrollbar,.drawer::-webkit-scrollbar{width:7px}
-.rail::-webkit-scrollbar-thumb,.chat::-webkit-scrollbar-thumb,.drawer::-webkit-scrollbar-thumb{
+/* workspace: one readable column, the trade card first */
+.workspace{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:12px;
+  width:100%;max-width:940px;margin:0 auto;padding:12px 20px;overflow-y:auto}
+.workspace::-webkit-scrollbar,.chat::-webkit-scrollbar,.drawer::-webkit-scrollbar{width:7px}
+.workspace::-webkit-scrollbar-thumb,.chat::-webkit-scrollbar-thumb,.drawer::-webkit-scrollbar-thumb{
   background:rgba(255,255,255,.13);border-radius:99px}
-.rail::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.22)}
+.workspace::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.22)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px;
   box-shadow:var(--shadow-sm);transition:border-color .16s ease}
 .panel:hover{border-color:var(--line2)}
@@ -129,6 +128,38 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .mini-btn{padding:6px 12px;font-size:10.5px;font-weight:750;border:0;color:#fff;border-radius:9px;
   background:linear-gradient(135deg,var(--accent),var(--accent-2))}
 .foot-note{font-size:10px;color:var(--muted);line-height:1.7;margin:2px 4px 0}
+/* collapsible panels: the verdict stays open, the detail is one tap away */
+details.panel{padding:0}
+details.panel>summary.panel-head{list-style:none;margin:0;padding:14px}
+details.panel>summary.panel-head::-webkit-details-marker{display:none}
+details.panel>summary.panel-head::after{content:"";width:6px;height:6px;margin-inline-start:4px;
+  border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
+  transform:rotate(45deg);transition:transform .18s ease}
+details.panel[open]>summary.panel-head::after{transform:rotate(-135deg)}
+details.panel> :not(summary){margin-inline:14px}
+details.panel> :last-child{margin-bottom:14px}
+details.panel .panel-head:hover{color:var(--accent)}
+/* toolbar: advanced settings live behind one summary */
+.adv-tools{margin-inline-start:auto;position:relative}
+.adv-tools>summary{list-style:none;cursor:pointer;font-size:11px;font-weight:650;color:var(--muted);
+  padding:7px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);white-space:nowrap}
+.adv-tools>summary::-webkit-details-marker{display:none}
+.adv-tools>summary::after{content:"▾";margin-inline-start:6px;font-size:10px}
+.adv-tools[open]>summary{color:var(--accent);border-color:var(--line2)}
+.adv-body{position:absolute;z-index:40;top:calc(100% + 8px);inset-inline-end:0;
+  width:min(560px,calc(100vw - 32px));display:flex;flex-wrap:wrap;align-items:center;gap:10px;
+  padding:12px;background:var(--panel2);border:1px solid var(--line2);border-radius:12px;
+  box-shadow:var(--shadow)}
+.adv-body .icon-btn{margin-inline-start:0}
+/* journal details inside the always-visible stats */
+.sub-details{margin-top:2px}
+.sub-details>summary{list-style:none;font-size:10.5px;color:var(--muted);padding:7px 0}
+.sub-details>summary::-webkit-details-marker{display:none}
+.sub-details>summary::before{content:"▸";margin-inline-end:6px;display:inline-block;transition:transform .18s ease}
+.sub-details[open]>summary::before{transform:rotate(90deg)}
+.sub-details[open]>summary{color:var(--txt)}
+/* the assistant keeps a fixed, scrollable height when opened */
+.chat-details>.chat-wrap{height:min(62vh,540px);margin:0 14px 14px}
 /* big one-tap generate button */
 .rec-gen-btn{padding:10px 18px;font-size:12.5px;font-weight:800;border:0;color:#fff;border-radius:12px;
   background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 6px 18px rgba(108,140,255,.35);
@@ -313,7 +344,7 @@ b,.gate,.chip,.macro-cell,.conf-gate,.rec-row,.stats{font-variant-numeric:tabula
 .chat-wrap{min-width:0;min-height:0;display:flex;flex-direction:column;
   background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
   box-shadow:var(--shadow-sm)}
-.err{color:var(--red);font-size:11px;min-height:16px;margin:8px 16px 0}
+.err{color:var(--red);font-size:11px;min-height:16px;margin:0 2px}
 .chat{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:16px}
 .msg{max-width:86%;display:flex;gap:9px;align-items:flex-start}
 .msg.user{margin-right:auto}
@@ -427,13 +458,13 @@ details[open] summary{color:var(--txt);font-weight:600}
   .toolbar .icon-btn{margin-inline-start:0}
   .toolbar label{font-size:11px}
   .toolbar select{min-width:86px;font-size:12px}
-  .workspace{display:flex;flex-direction:column;height:auto;padding:10px 12px;gap:10px}
-  /* the trade card and its «توليد» button come first — that is what the phone is opened for */
-  .rail .panel-rec{order:-5}
-  .rail .panel-market{order:-4}
-  .rail .panel-plan{order:-3}
-  .rail .panel-rules{order:-2}
-  .rail .panel-conf{order:-1}
+  .workspace{height:auto;min-height:0;padding:10px 12px;gap:10px;overflow:visible}
+  .adv-tools{margin-inline-start:0;width:100%}
+  .adv-tools>summary{text-align:center}
+  .adv-body{position:static;width:100%;margin-top:8px}
+  .adv-body label{flex:1 1 46%}
+  .adv-body .session-chip{flex:1 1 100%}
+  .adv-body .icon-btn{flex:0 0 44px}
   .icon-btn,.link-icon,.session-chip{min-width:44px;min-height:44px}
   .mini-btn,.suggest button,.foot button,.drawer-foot button,
   .toolbar select,.key-card button,.send-btn,.key-btn{min-height:44px}
@@ -442,6 +473,10 @@ details[open] summary{color:var(--txt);font-weight:600}
   .tools .icon-btn{width:44px;flex-basis:44px}
   .send-btn{padding:12px 16px}
   .chat-wrap{height:70vh}
+  .chat-details>.chat-wrap{height:65vh;margin:0 12px 12px}
+  details.panel>summary.panel-head{padding:12px}
+  details.panel> :not(summary){margin-inline:12px}
+  details.panel> :last-child{margin-bottom:12px}
   .msg{max-width:94%}
   /* keep the snackbar off the controls it would otherwise hide */
   .auto-toast{top:auto;bottom:calc(14px + env(safe-area-inset-bottom,0px));left:12px;right:12px;

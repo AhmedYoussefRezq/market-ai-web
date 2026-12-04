@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css?v=11">
-    <link rel="stylesheet" href="pro.css?v=39">
+    <link rel="stylesheet" href="pro.css?v=40">
 </head>
 <body class="pro">
 
@@ -46,28 +46,39 @@
     <option value="M15">M15</option><option value="M30">M30</option>
     <option value="H1">H1</option><option value="H4" selected>H4</option><option value="D1">D1</option>
   </select></label>
-  <label>النمط<select id="proMode">
-    <option value="auto">تلقائي (الأفضل)</option><option value="fast">قصير المدى · H4</option><option value="swing">سوينج · D1</option><option value="scalp">سكالب تجريبي · M15/M30</option>
-  </select></label>
-  <label>الموديل<select id="proModel"></select></label>
-  <label class="switch"><input type="checkbox" id="proHarmony"><span class="track"></span><span>تناغم</span></label>
-  <label class="switch"><input type="checkbox" id="proAuto" onchange="toggleAuto()"><span class="track"></span><span>تلقائي</span></label>
-  <label class="switch" title="بحث: صفقات H4/D1 المتوافقة مع اتجاه SMC كان لها PF أعلى (1.42→1.59 و1.37→1.69 و2.18→2.46) لكن عدد الصفقات يقلّ للنص."><input type="checkbox" id="proSmcStrict"><span class="track"></span><span>SMC صارم</span></label>
-  <button class="session-chip s-open" id="sessionChip" onclick="toggleSessionAlarm()" title="منبه فتح/غلق السوق"><i class="dot"></i><span>…</span></button>
-  <button class="icon-btn" id="ctxBtn" onclick="refreshContext()" title="تحديث البيانات"><svg class="ico"><use href="#i-refresh"/></svg></button>
+  <button class="rec-gen-btn" id="recBtn" onclick="proRecommend()">توليد توصية</button>
+  <details class="adv-tools">
+    <summary>إعدادات متقدمة</summary>
+    <div class="adv-body">
+      <label>النمط<select id="proMode">
+        <option value="auto">تلقائي (الأفضل)</option><option value="fast">قصير المدى · H4</option><option value="swing">سوينج · D1</option><option value="scalp">سكالب تجريبي · M15/M30</option>
+      </select></label>
+      <label>الموديل<select id="proModel"></select></label>
+      <label class="switch"><input type="checkbox" id="proHarmony"><span class="track"></span><span>تناغم</span></label>
+      <label class="switch"><input type="checkbox" id="proAuto" onchange="toggleAuto()"><span class="track"></span><span>تلقائي</span></label>
+      <label class="switch" title="بحث: صفقات H4/D1 المتوافقة مع اتجاه SMC كان لها PF أعلى (1.42→1.59 و1.37→1.69 و2.18→2.46) لكن عدد الصفقات يقلّ للنصف."><input type="checkbox" id="proSmcStrict"><span class="track"></span><span>SMC صارم</span></label>
+      <button class="session-chip s-open" id="sessionChip" onclick="toggleSessionAlarm()" title="منبه فتح/غلق السوق"><i class="dot"></i><span>…</span></button>
+      <button class="icon-btn" id="ctxBtn" onclick="refreshContext()" title="تحديث البيانات"><svg class="ico"><use href="#i-refresh"/></svg></button>
+    </div>
+  </details>
 </div>
 <div id="autoToast" class="auto-toast" style="display:none"></div>
 
 <div class="workspace">
-  <aside class="rail">
-    <section class="panel panel-rec">
-      <div class="panel-head"><span>التوصية الحالية</span><button class="rec-gen-btn" id="recBtn" onclick="proRecommend()">توليد توصية</button></div>
-      <p class="rec-hint">اضغط الزر → التطبيق يحلّل السوق تلقائياً ويعطي دخول/وقف/هدف. لا تحتاج اختيار فريم يدوياً.</p>
-      <div id="recOut" class="rec-out"><p class="muted">اضغط «توليد توصية» لتحليل السوق وإعطاء دخول ووقف وهدف.</p></div>
-    </section>
-    <section class="panel panel-journal">
-      <div class="panel-head"><span>سجل التوصيات</span><button class="mini-btn" id="journalBtn" onclick="journalRefresh()">تحديث</button></div>
-      <div id="journalStats" class="jstats"></div>
+  <div id="err" class="err" role="status"></div>
+
+  <section class="panel panel-rec">
+    <div class="panel-head"><span>التوصية الحالية</span><span class="muted tiny">دخول · وقف · هدف</span></div>
+    <p class="rec-hint">اضغط «توليد توصية» → التطبيق يحلّل السوق ويختار أفضل فريم (H4/D1) ويعطي دخول/وقف/هدف.</p>
+    <div id="recOut" class="rec-out"><p class="muted">اضغط «توليد توصية» لتحليل السوق وإعطاء دخول ووقف وهدف.</p></div>
+  </section>
+
+  <section class="panel panel-journal">
+    <div class="panel-head"><span>سجل التوصيات</span><button class="mini-btn" id="journalBtn" onclick="journalRefresh()">تحديث</button></div>
+    <div id="journalStats" class="jstats"></div>
+    <details class="sub-details">
+      <summary>تفاصيل السجل والأدوات</summary>
+      <div id="journalAnalysis" class="jstats"></div>
       <div id="journalOut" class="jlist"><p class="muted tiny">كل صفقة تولّدها بتتسجل هنا وتتقيّم لوحدها على الشموع المقفولة — هدف، وقف، أو انتهاء صلاحية.</p></div>
       <div class="jfoot">
         <button class="mini-btn" onclick="journalExport()">تصدير CSV</button>
@@ -81,64 +92,72 @@
         <label>عمولة $/صفقة<input id="costCommission" type="number" inputmode="decimal" min="0" step="0.5" onchange="setCosts()"></label>
       </div>
       <p class="muted tiny" id="backupNote"></p>
-    </section>
-    <section class="panel panel-plan">
-      <div class="panel-head"><span>خطة الصفقة</span><span class="muted tiny" id="planStamp">—</span></div>
-      <div class="plan-inputs">
-        <label>رأس المال ($)<input id="planBal" type="number" inputmode="decimal" min="10" step="10" value="1000"></label>
-        <label>مخاطرة %<input id="planRisk" type="number" inputmode="decimal" min="0.1" step="0.1" value="1"></label>
-        <label>حد المخاطرة المفتوحة %<input id="planOpenRisk" type="number" inputmode="decimal" min="1" step="1" value="5"></label>
-      </div>
-      <label class="plan-toggle" title="لو آخر 20 صفقة مغلقة على الفريم أقل من 70% من PF البوابة، مفيش توصية عليه.">
-        <input type="checkbox" id="planDriftBlock" onchange="saveDriftBlock(this.checked)">
-        <span>منع الصفقة على فريم منحرف</span>
-      </label>
-      <div id="planOut" class="rec-out"><p class="muted tiny">دخول ووقف وهدف وحجم المركز من الشمعة المقفولة — نفس قواعد الباكتيست.</p></div>
-    </section>
-    <section class="panel panel-rules">
-      <div class="panel-head"><span>إشارة الاستراتيجية</span><span class="muted tiny" id="rulesStamp">—</span></div>
-      <div id="rulesOut" class="rec-out"><p class="muted tiny">بتحسب من الشموع المقفولة بنفس قواعد الباكتيست — بدون AI.</p></div>
-    </section>
-    <section class="panel panel-conf">
-      <div class="panel-head"><span>توافق الفريمات</span><span class="muted tiny" id="confStamp">—</span></div>
-      <div id="confOut" class="conf-list"><p class="muted tiny">D1 / H4 / H1 — إشارة وبوابة كل فريم من نفس القواعد.</p></div>
-    </section>
-    <section class="panel panel-market">
-      <div class="panel-head"><span>السوق</span><span class="muted tiny" id="ctxStamp">—</span></div>
-      <div id="liveTick" class="tick-line"></div>
-      <div id="ctxSessions" class="sess-hours"></div>
-      <div id="ctxChart" class="ctx-chart"></div>
-      <div id="ctxGate" class="gate"></div>
-      <div id="ctxInd" class="chips"></div>
-      <div id="ctxMacro" class="macro-grid"></div>
-      <div id="ctxNews" class="news-list"></div>
-    </section>
-    <p class="foot-note">تحليل وتوصيات فقط — بدون تنفيذ أوامر. الـ AI ممكن يغلط، راجع الأرقام بنفسك.</p>
-    <details class="panel panel-health">
-      <summary class="panel-head"><span>فحص النظام</span><span class="muted tiny" id="healthStamp">—</span></summary>
-      <div class="health-act"><button class="mini-btn" onclick="runHealth()">افحص الآن</button></div>
-      <div id="healthOut" class="hlist"><p class="muted tiny">بيتأكد من السعر والشموع والبوابة والمزوّدين والتخزين — قبل ما تعتمد على أي رقم.</p></div>
     </details>
-  </aside>
+  </section>
 
-  <main class="chat-wrap">
-    <div id="err" class="err" role="status"></div>
-    <div id="chat" class="chat"></div>
-    <div class="composer">
-      <div id="quickPrompts" class="suggest"></div>
-      <div class="input-wrap">
-        <textarea id="proInput" rows="2" dir="rtl" placeholder="اسأل عن السوق أو اطلب تحليل..."></textarea>
-        <button id="sendBtn" class="send-btn" onclick="proSend()"><svg class="ico"><use href="#i-send"/></svg><span>إرسال</span></button>
-      </div>
-      <div class="composer-foot">
-        <span class="muted tiny" id="chatMeta"></span>
-        <div class="tools">
-          <button class="icon-btn" onclick="clearChat()" title="مسح"><svg class="ico"><use href="#i-trash"/></svg></button>
-          <button class="icon-btn" onclick="exportChat()" title="تصدير"><svg class="ico"><use href="#i-download"/></svg></button>
+  <details class="panel panel-plan">
+    <summary class="panel-head"><span>خطة الصفقة</span><span class="muted tiny" id="planStamp">—</span></summary>
+    <div class="plan-inputs">
+      <label>رأس المال ($)<input id="planBal" type="number" inputmode="decimal" min="10" step="10" value="1000"></label>
+      <label>مخاطرة %<input id="planRisk" type="number" inputmode="decimal" min="0.1" step="0.1" value="1"></label>
+      <label>حد المخاطرة المفتوحة %<input id="planOpenRisk" type="number" inputmode="decimal" min="1" step="1" value="5"></label>
+    </div>
+    <label class="plan-toggle" title="لو آخر 20 صفقة مغلقة على الفريم أقل من 70% من PF البوابة، مفيش توصية عليه.">
+      <input type="checkbox" id="planDriftBlock" onchange="saveDriftBlock(this.checked)">
+      <span>منع الصفقة على فريم منحرف</span>
+    </label>
+    <div id="planOut" class="rec-out"><p class="muted tiny">دخول ووقف وهدف وحجم المركز من الشمعة المقفولة — نفس قواعد الباكتيست.</p></div>
+  </details>
+
+  <details class="panel panel-rules">
+    <summary class="panel-head"><span>إشارة الاستراتيجية</span><span class="muted tiny" id="rulesStamp">—</span></summary>
+    <div id="rulesOut" class="rec-out"><p class="muted tiny">بتحسب من الشموع المقفولة بنفس قواعد الباكتيست — بدون AI.</p></div>
+  </details>
+
+  <details class="panel panel-conf">
+    <summary class="panel-head"><span>توافق الفريمات</span><span class="muted tiny" id="confStamp">—</span></summary>
+    <div id="confOut" class="conf-list"><p class="muted tiny">D1 / H4 / H1 — إشارة وبوابة كل فريم من نفس القواعد.</p></div>
+  </details>
+
+  <details class="panel panel-market">
+    <summary class="panel-head"><span>السوق</span><span class="muted tiny" id="ctxStamp">—</span></summary>
+    <div id="liveTick" class="tick-line"></div>
+    <div id="ctxSessions" class="sess-hours"></div>
+    <div id="ctxChart" class="ctx-chart"></div>
+    <div id="ctxGate" class="gate"></div>
+    <div id="ctxInd" class="chips"></div>
+    <div id="ctxMacro" class="macro-grid"></div>
+    <div id="ctxNews" class="news-list"></div>
+  </details>
+
+  <details class="panel panel-health">
+    <summary class="panel-head"><span>فحص النظام</span><span class="muted tiny" id="healthStamp">—</span></summary>
+    <div class="health-act"><button class="mini-btn" onclick="runHealth()">افحص الآن</button></div>
+    <div id="healthOut" class="hlist"><p class="muted tiny">بيتأكد من السعر والشموع والبوابة والمزوّدين والتخزين — قبل ما تعتمد على أي رقم.</p></div>
+  </details>
+
+  <details class="panel chat-details">
+    <summary class="panel-head"><span>المساعد الذكي</span><span class="muted tiny">اسأل عن السوق</span></summary>
+    <main class="chat-wrap">
+      <div id="chat" class="chat"></div>
+      <div class="composer">
+        <div id="quickPrompts" class="suggest"></div>
+        <div class="input-wrap">
+          <textarea id="proInput" rows="2" dir="rtl" placeholder="اسأل عن السوق أو اطلب تحليل..."></textarea>
+          <button id="sendBtn" class="send-btn" onclick="proSend()"><svg class="ico"><use href="#i-send"/></svg><span>إرسال</span></button>
+        </div>
+        <div class="composer-foot">
+          <span class="muted tiny" id="chatMeta"></span>
+          <div class="tools">
+            <button class="icon-btn" onclick="clearChat()" title="مسح"><svg class="ico"><use href="#i-trash"/></svg></button>
+            <button class="icon-btn" onclick="exportChat()" title="تصدير"><svg class="ico"><use href="#i-download"/></svg></button>
+          </div>
         </div>
       </div>
-    </div>
-  </main>
+    </main>
+  </details>
+
+  <p class="foot-note">تحليل وتوصيات فقط — بدون تنفيذ أوامر. الـ AI ممكن يغلط، راجع الأرقام بنفسك.</p>
 </div>
 
 <div class="overlay" id="settingsOverlay" onclick="toggleProSettings(event)" style="display:none">
@@ -204,6 +223,6 @@
 <script src="smc.js?v=3"></script>
 <script src="app.js?v=30"></script>
 <script src="journal_logic.js?v=3"></script>
-<script src="pro.js?v=101"></script>
+<script src="pro.js?v=102"></script>
 </body>
 </html>
