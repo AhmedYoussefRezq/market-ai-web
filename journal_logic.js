@@ -311,12 +311,16 @@
       simple:'الـAI اقترح '+sideAr(t.aiSide)+' لكن مستوياته مش صالحة'+(t.aiReject?(' — '+t.aiReject):'')+' فمفيش صفقة.'
     });
 
+    const gateWhy=(t.gate&&t.gate.reasons&&t.gate.reasons.length)
+      ?(' — '+t.gate.reasons.slice(0,2).join(' · ')):'';
+    const gatePf=(t.gate&&t.gate.pfNet!=null)
+      ?('PF صافي '+num(t.gate.pfNet)):('PF '+num(t.gate && t.gate.pf));
     if(t.gatePass===false) return out({
       kind:'gate',
       title:'لا توجد فرصة على '+(t.tf||''),
-      reason:'البوابة رفضت (PF '+num(t.gate && t.gate.pf)+'). الباكتيست أقل من PF '+(o.minPF==null?'—':o.minPF)+'.',
+      reason:'البوابة رفضت ('+gatePf+')'+gateWhy+'. المطلوب PF '+(o.minPF==null?'—':o.minPF)+'.',
       actions:[t.modeUsed==='scalp'?'auto':'h4'],
-      simple:'لا توجد فرصة على '+(t.tf||'')+' — البوابة رفضت (PF '+num(t.gate && t.gate.pf)+').'
+      simple:'لا توجد فرصة على '+(t.tf||'')+' — البوابة رفضت ('+gatePf+').'
     });
 
     return out({
@@ -404,8 +408,62 @@
     return changed;
   }
 
+  // Costs a gate must survive, not the costs the user happens to have typed in: double the
+  // spread but never less than $0.60/oz, so a tight stop still has to pay a real spread.
+  function stressCost(cfg){
+    const c=cfg||{};
+    return {spread:+Math.max(0.6, (+c.spread||0)*2).toFixed(4),
+      commission:+Math.max(0, (+c.commission||0)*2).toFixed(4)};
+  }
+
+  // The whole gate in one verdict: the base rules (trades/PF/DD/recent window) plus what
+  // the journal panel already measured — net PF after costs, PF under a doubled spread, the
+  // second half of history, and consecutive slices. A frame passes only when every check
+  // passes, and the reasons come back with the verdict so the card and the cloud alert say
+  // the same thing instead of each re-deriving why a frame was refused.
+  function gateFull(input){
+    const i=input||{}, b=i.base||{}, trades=(i.trades||[]).filter(Boolean);
+    const minPF=b.minPF==null?1.2:+b.minPF, minTrades=b.minTrades==null?20:+b.minTrades;
+    const maxDD=b.maxDD==null?12:+b.maxDD, minStress=i.minStressPf==null?1.1:+i.minStressPf;
+    const cfg=i.cfg||{}, riskUsd=+i.riskUsd||0;
+    const net=netPf(trades,cfg,{riskUsd});
+    const stress=netPf(trades,i.stressCfg||stressCost(cfg),{riskUsd});
+    const bars=i.bars||[], cut=bars.length?+bars[Math.floor(bars.length/2)].t:0;
+    const early=netPf(oosTrades(trades,cut,false),cfg,{riskUsd});
+    const late=netPf(oosTrades(trades,cut,true),cfg,{riskUsd});
+    const oos=Object.assign({cut:cut,isPf:early.pf,isN:early.n,oosPf:late.pf,oosN:late.n},
+      oosVerdict({isPf:early.pf,isN:early.n,oosPf:late.pf,oosN:late.n},
+        {minTrades:i.oosMinTrades||20,minPF:minPF}));
+    const segs=wfSplit(trades,i.segments||3,cfg,
+      {minTrades:i.wfMinTrades||10,minPF:minPF,riskUsd:riskUsd});
+    const wf=Object.assign({segs:segs},wfVerdict(segs,{minTrades:i.wfMinTrades||10}));
+    oos.wf=wf;
+    const num=function(v){ return (v==null||!isFinite(+v))?'—':(+v).toFixed(2); };
+    const recentOk=b.recent?b.recent.ok!==false:true;
+    const dd=b.max_dd!=null?+b.max_dd:+b.dd;
+    const checks=[
+      {id:'trades', ok:(+b.trades||0)>=minTrades,
+        label:'عدد الصفقات '+(+b.trades||0)+' ≥ '+minTrades},
+      {id:'pf', ok:(+b.pf)>=minPF, label:'PF خام '+num(b.pf)+' ≥ '+minPF},
+      {id:'dd', ok:dd<=maxDD, label:'أقصى سحب '+num(dd)+'R ≤ '+maxDD+'R'},
+      {id:'recent', ok:recentOk, label:'النافذة الأخيرة PF '+num(b.recent&&b.recent.pf)+' ≥ 1.05'},
+      {id:'net', ok:net.pf>=minPF, label:'PF صافي '+num(net.pf)+' ≥ '+minPF},
+      {id:'stress', ok:stress.pf>=minStress,
+        label:'PF تحت تكلفة مضاعفة '+num(stress.pf)+' ≥ '+minStress},
+      {id:'oos', ok:oos.level==='ok',
+        label:'خارج العيّنة PF '+num(oos.oosPf)+' ('+oos.oosN+' صفقة)', detail:oos.note},
+      {id:'wf', ok:wf.level==='ok',
+        label:'شرائح متتالية '+wf.passed+'/'+wf.total, detail:wf.note}
+    ];
+    const reasons=checks.filter(function(c){ return !c.ok; }).map(function(c){ return c.label; });
+    return {pass:reasons.length===0, checks:checks, reasons:reasons, net:net, stress:stress,
+      oos:oos, wf:wf, pfNet:net.pf, stressPf:stress.pf,
+      pf:b.pf, trades:b.trades, max_dd:dd, dd:dd, recent:b.recent,
+      minPF:minPF, minTrades:minTrades, maxDD:maxDD, minStressPf:minStress};
+  }
+
   return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
     refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf, oosTrades, oosVerdict,
-    wfSplit, wfVerdict};
+    wfSplit, wfVerdict, gateFull, stressCost};
 });

@@ -16,6 +16,7 @@ const ROOT = path.join(__dirname, '..');
 const { candles: historyCandles } = require(path.join(ROOT, 'history.js'));
 const { marketBars, sessionStateAt } = require(path.join(ROOT, 'session.js'));
 const S = require(path.join(ROOT, 'strategy.js'));
+const JL = require(path.join(ROOT, 'journal_logic.js'));
 const SMC = require(path.join(ROOT, 'smc.js'));
 
 const STATE_FILE = path.join(__dirname, '.state.json');
@@ -29,7 +30,8 @@ const FRAMES = [
   { tf: 'H4', iv: '4h', kraken: '240', step: 14400, profile: 'fast', maxAge: 90 },
   { tf: 'D1', iv: '1d', kraken: '1440', step: 86400, profile: 'swing', maxAge: 240 }
 ];
-const DEFAULT_CONFIG = { frames: ['H4', 'D1'], smc: 'any', quietHoursCairo: null, followups: true };
+const DEFAULT_CONFIG = { frames: ['H4', 'D1'], smc: 'any', quietHoursCairo: null, followups: true,
+  cost: { spread: 0.3, commission: 0 }, riskUsd: 10 };
 
 function log(...a) { console.log(new Date().toISOString(), ...a); }
 function iso(sec) { return new Date(sec * 1000).toISOString(); }
@@ -48,6 +50,14 @@ function loadConfig(env) {
   if (!cfg.frames.length) cfg.frames = DEFAULT_CONFIG.frames.slice();
   cfg.smc = /^(aligned|strict)$/.test(String(cfg.smc).toLowerCase()) ? 'aligned' : 'any';
   cfg.followups = cfg.followups !== false;
+  // The gate prices its backtest with the same costs the journal does. The cloud cannot
+  // read the user's local settings, so this file is the one place to align them.
+  const c = (cfg.cost && typeof cfg.cost === 'object') ? cfg.cost : {};
+  cfg.cost = {
+    spread: c.spread == null ? DEFAULT_CONFIG.cost.spread : Math.max(0, +c.spread || 0),
+    commission: c.commission == null ? 0 : Math.max(0, +c.commission || 0)
+  };
+  cfg.riskUsd = +cfg.riskUsd > 0 ? +cfg.riskUsd : DEFAULT_CONFIG.riskUsd;
   cfg.quietHoursCairo = parseQuiet(cfg.quietHoursCairo);
   return cfg;
 }
@@ -119,7 +129,15 @@ function evaluateSeries(frame, cs, nowSec) {
   if (bars.length < 100) return { error: 'شموع سوق قليلة (' + bars.length + ')' };
   const last = bars[bars.length - 1], rawLast = cs[cs.length - 1];
   const atrMap = S.atrLookup(cs, frame.profile);
-  const gate = S.gateVerdict(bars, atrMap, frame.profile);
+  const base = S.gateVerdict(bars, atrMap, frame.profile, { tf: frame.tf });
+  // Same full verdict as the app: net of costs, stressed spread, out of sample and the
+  // consecutive slices. A Telegram signal the site would refuse is never sent.
+  const trades = S.backtest(bars, atrMap, frame.profile);
+  const gate = JL.gateFull({
+    base, trades, bars,
+    cfg: frame.cost || DEFAULT_CONFIG.cost,
+    riskUsd: frame.riskUsd || DEFAULT_CONFIG.riskUsd
+  });
   const plan = S.strategyPlan(bars, atrMap, frame.profile);
   // A bar is only fresh after it CLOSES: last.t is its open time, so measure from
   // last.t + step. Otherwise every H4 bar would look 4 hours old the moment it closes.
@@ -129,7 +147,7 @@ function evaluateSeries(frame, cs, nowSec) {
   const reasons = [];
   if (last.t !== rawLast.t) reasons.push('آخر شمعة مقفولة مش شمعة سوق');
   if (ageMin > frame.maxAge) reasons.push('الشمعة قديمة (' + ageMin + ' د)');
-  if (!gate.pass) reasons.push('البوابة مرفوضة (PF ' + gate.pf + ' · ' + gate.trades + ' صفقة)');
+  if (!gate.pass) reasons.push('البوابة مرفوضة (PF صافي ' + gate.pfNet + ': ' + (gate.reasons || []).join(' · ') + ')');
   if (!plan) reasons.push('مفيش خطة');
   else if (plan.bias !== 'BUY' && plan.bias !== 'SELL') reasons.push('مفيش كروس جديد');
   return { cs, bars, last, rawLast, gate, plan, ageMin, smc, ok: reasons.length === 0, reasons };
@@ -213,7 +231,7 @@ function buildMessage(frame, r, bf, basis) {
     'هدف: ' + num(p.targets[0] * bf),
     'R:R ' + p.rr,
     '',
-    'البوابة: PF ' + r.gate.pf + ' · ' + r.gate.trades + ' صفقة',
+    'البوابة: PF صافي ' + r.gate.pfNet + ' · ' + r.gate.trades + ' صفقة',
     'SMC: ' + (r.smc && r.smc.aligned ? 'متوافق' : 'غير متوافق') + (r.smc && r.smc.trend ? ' (' + r.smc.trend + ')' : ''),
     'الشمعة: ' + cairo(p.bar) + ' القاهرة',
     basis == null
@@ -338,7 +356,8 @@ async function main() {
   let sent = 0, followups = 0, changed = false;
   const frameBars = {};
 
-  for (const frame of FRAMES.filter(f => cfg.frames.includes(f.tf))) {
+  for (const f of FRAMES.filter(f => cfg.frames.includes(f.tf))) {
+    const frame = Object.assign({}, f, { cost: cfg.cost, riskUsd: cfg.riskUsd });
     let hist = [];
     try { hist = historyCandles(file, frame.tf); } catch (e) { log(frame.tf, 'history decode failed:', e.message); continue; }
     if (hist.length < 120) { log(frame.tf, 'history too short:', hist.length); continue; }
@@ -350,7 +369,9 @@ async function main() {
     if (r.error) { log(frame.tf, 'skip:', r.error); continue; }
     frameBars[frame.tf] = r.bars;
     log(frame.tf, 'bars', r.cs.length, 'last', iso(r.last.t), src,
-      'gate', r.gate.pass ? 'pass' : 'fail', 'PF', r.gate.pf,
+      'gate', r.gate.pass ? 'pass' : 'fail', 'PF صافي', r.gate.pfNet,
+      'خام', r.gate.pf, 'إجهاد', r.gate.stressPf,
+      'خارج', r.gate.oos && r.gate.oos.level, 'شرائح', r.gate.wf && (r.gate.wf.passed + '/' + r.gate.wf.total),
       'plan', r.plan ? r.plan.bias : '-', 'age', r.ageMin + 'm');
     if (!r.ok) { log(frame.tf, 'no alert:', r.reasons.join(' · ')); continue; }
 

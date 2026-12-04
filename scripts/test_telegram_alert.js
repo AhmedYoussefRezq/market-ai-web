@@ -39,7 +39,7 @@ for (const frame of A.FRAMES) {
     const t = Math.floor(hist[n-1].t / step) * step;
     const r = A.evaluateFrame(frame, hist, [], t + step + 60);
     ok(r && (r.error || !r.gate.pass || (r.reasons && r.reasons.length)), frame.tf + ': supported frame has no signal and no clear reason');
-    console.log('note:', frame.tf, 'no recent passable signal; gate', r.gate && r.gate.pass, r.gate && r.gate.pf);
+    console.log('note:', frame.tf, 'no recent passable signal; gate', r.gate && r.gate.pass, r.gate && r.gate.pfNet);
     continue;
   }
   found[frame.tf] = hit;
@@ -55,7 +55,7 @@ for (const frame of A.FRAMES) {
   const txt = A.buildMessage(frame, r, 1, null);
   ok(txt.includes('XAUUSD · ' + frame.tf), frame.tf + ': message header');
   ok(txt.includes('دخول:') && txt.includes('وقف:') && txt.includes('هدف:'), frame.tf + ': message levels');
-  ok(txt.includes('البوابة: PF ' + r.gate.pf), frame.tf + ': message gate');
+  ok(txt.includes('البوابة: PF صافي ' + r.gate.pfNet), frame.tf + ': message gate');
   ok(txt.includes('تحليل فقط') && txt.includes('pro.html'), frame.tf + ': message disclaimer/link');
   ok(txt.includes('PAXG'), frame.tf + ': no-spot message must say PAXG');
 }

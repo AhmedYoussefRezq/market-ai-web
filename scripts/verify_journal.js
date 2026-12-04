@@ -573,6 +573,82 @@ const C = { spread: 0.3, commission: 0 };
     script.indexOf('JL.wfSplit') > 0 && script.indexOf('JL.wfVerdict') > 0, 'research_walkforward.js');
 }
 
+/* ---------- 12) the full gate: one verdict for the card, journal and alert ---------- */
+{
+  const bars = [];
+  for (let i = 0; i < 60; i++) bars.push({ t: 1000 + i * 60, o: 100, h: 101, l: 99, c: 100 });
+  const mk = (i, r) => ({ t: 1000 + i * 60, r, entry: 100, sl: 95 });
+  const base = (o) => Object.assign({ trades: 60, pf: 2, max_dd: 1, minTrades: 40, minPF: 1.2,
+    maxDD: 12, recent: { ok: true, pf: 1.9 } }, o || {});
+
+  const good = [];
+  for (let i = 0; i < 60; i++) good.push(mk(i, i % 2 === 0 ? 2 : -1));
+  const g = JL.gateFull({ base: base(), trades: good, bars, cfg: { spread: 0.3 }, riskUsd: 10 });
+  ok('a healthy frame passes every check', g.pass === true, JSON.stringify(g.reasons));
+  eq('passing leaves no reasons', g.reasons.length, 0);
+  eq('the verdict carries all eight checks', g.checks.length, 8);
+  eq('checks have stable ids', g.checks.map(c => c.id).join(','),
+    'trades,pf,dd,recent,net,stress,oos,wf');
+  near('the verdict prices the backtest net of costs', g.pfNet, 1.83, 0.01);
+  near('the verdict prices a doubled spread', g.stressPf, 1.68, 0.01);
+  eq('out-of-sample is judged on the second half', g.oos.level, 'ok');
+  eq('consecutive slices are judged too', g.wf.level, 'ok');
+  eq('the verdict keeps the gross PF for old rows', g.pf, 2);
+  const ddBase = base(); delete ddBase.max_dd; ddBase.dd = 3;
+  ok('DD is read from the base dd field too',
+    JL.gateFull({ base: ddBase, trades: good, bars, cfg: { spread: 0.3 }, riskUsd: 10 }).pass === true);
+
+  const fails = (o, trades) => JL.gateFull(Object.assign({ base: base(o), trades: trades || good,
+    bars, cfg: { spread: 0.3 }, riskUsd: 10 }));
+  ok('too few trades fail the gate', fails({ trades: 10 }).pass === false);
+  ok('too few trades say so', fails({ trades: 10 }).reasons.some(r => r.indexOf('عدد الصفقات') === 0));
+  ok('a weak gross PF fails the gate', fails({ pf: 1.1 }).reasons.some(r => r.indexOf('PF خام') === 0));
+  ok('too deep a drawdown fails the gate', fails({ max_dd: 13 }).reasons.some(r => r.indexOf('أقصى سحب') === 0));
+  ok('a weak recent window fails the gate',
+    fails({ recent: { ok: false, pf: 0.9 } }).reasons.some(r => r.indexOf('النافذة الأخيرة') === 0));
+
+  const expensive = JL.gateFull({ base: base(), trades: good, bars, cfg: { spread: 5 }, riskUsd: 10 });
+  ok('an expensive broker fails the net check', expensive.reasons.some(r => r.indexOf('PF صافي') === 0));
+  const stressed = JL.gateFull({ base: base(), trades: good, bars, cfg: { spread: 0 }, riskUsd: 10,
+    stressCfg: { spread: 5 } });
+  ok('only the stress check fails when costs double', stressed.pass === false && stressed.reasons.length === 1 &&
+    stressed.reasons[0].indexOf('PF تحت تكلفة مضاعفة') === 0, JSON.stringify(stressed.reasons));
+
+  const oosBad = [];
+  for (let i = 0; i < 60; i++) oosBad.push(mk(i, i < 30 ? (i % 2 === 0 ? 4 : -1) : -1));
+  const ob = JL.gateFull({ base: base(), trades: oosBad, bars, cfg: { spread: 0.3 }, riskUsd: 10 });
+  ok('a losing second half fails out-of-sample',
+    ob.reasons.some(r => r.indexOf('خارج العيّنة') === 0) && ob.oos.level === 'fail', JSON.stringify(ob.reasons));
+
+  const wfMixed = [];
+  for (let i = 0; i < 60; i++) {
+    const strong = i < 20 || i >= 40;
+    wfMixed.push(mk(i, strong ? (i % 2 === 0 ? 4 : -1) : -1));
+  }
+  const wm = JL.gateFull({ base: base(), trades: wfMixed, bars, cfg: { spread: 0.3 }, riskUsd: 10 });
+  eq('three slices expose the hidden weak stretch', wm.wf.level, 'mixed');
+  ok('a mixed walk-forward fails the gate', wm.pass === false &&
+    wm.reasons.some(r => r.indexOf('شرائح متتالية') === 0), JSON.stringify(wm.reasons));
+
+  const thin = good.slice(0, 24);
+  const th = JL.gateFull({ base: base({ trades: 24, minTrades: 20 }), trades: thin, bars,
+    cfg: { spread: 0.3 }, riskUsd: 10 });
+  eq('a thin second half is not a pass', th.oos.level, 'sample');
+  eq('too few slices are not a pass either', th.wf.level, 'sample');
+  ok('a sample frame is refused, not waved through', th.pass === false &&
+    th.reasons.some(r => r.indexOf('خارج العيّنة') === 0), JSON.stringify(th.reasons));
+
+  eq('stress doubles a normal spread', JL.stressCost({ spread: 0.3 }).spread, 0.6);
+  eq('stress keeps a real spread floor', JL.stressCost({ spread: 0.1 }).spread, 0.6);
+  eq('stress doubles commission too', JL.stressCost({ commission: 2 }).commission, 4);
+
+  const fs = require('fs'), path = require('path');
+  const pro = fs.readFileSync(path.join(__dirname, '..', 'pro.js'), 'utf8');
+  const alert = fs.readFileSync(path.join(__dirname, '..', 'alerts', 'check.js'), 'utf8');
+  ok('the app and the cloud alert call the same full gate',
+    pro.indexOf('JL.gateFull') > 0 && alert.indexOf('JL.gateFull') > 0, 'pro.js / alerts/check.js');
+}
+
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');
 if (fail) {
   console.log('FAIL: ' + fail + ' of ' + (pass + fail) + ' checks failed');
