@@ -1527,6 +1527,7 @@ function renderTrade(t){
   if(!t){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
   const plan=t.plan||{};
   const gate=t.gate||null;
+  const proof=JL.proofProgress(journalLoad(),{cost:costCfg()});
   const rows=[];
   rows.push(['الفريم',esc(t.tf)+(t.label?(' · '+esc(t.label)):'')+(t.fallbackFrom?(' <i class="tiny">('+esc(t.fallbackFrom)+' مش مجتاز البوابة)</i>'):'')]);
   const driftRow=JL.driftSkipRow(t.driftSkipped);
@@ -1543,6 +1544,8 @@ function renderTrade(t){
   }
   if(t.hold) rows.push(['المدة المتوقعة','~'+esc(t.hold)+' <i class="tiny">(متوسط '+esc(t.gateTrades)+' صفقة باكتيست)</i>']);
   rows.push(['السعر لحظي',esc(fmt(t.live))+(t.basis_pct?(' <i class="tiny">معايرة '+esc(fmt(t.basis_pct))+'%</i>'):'')]);
+  rows.push(['الإثبات الحي','<span class="rec-proof '+proof.level+'">'+esc(proof.text)+'</span>'+
+    (proof.level==='sample'?' <i class="tiny">'+esc(proof.note)+'</i>':'')]);
   const gateReasons=(gate&&gate.reasons&&gate.reasons.length)?(' · '+gate.reasons.slice(0,2).join(' · ')+((gate.reasons.length>2)?' …':'')):'';
   rows.push(['البوابة',gate?(gate.pass?'<b class="rec-merge ok">مقبول ✅ PF صافي '+esc(fmt(gate.pfNet!=null?gate.pfNet:gate.pf))+' · '+esc(gate.trades)+' صفقة</b>'
     :'<b class="rec-merge bad">مرفوض ⛔ PF صافي '+esc(fmt(gate.pfNet!=null?gate.pfNet:gate.pf))+' · '+esc(gate.trades)+' صفقة'+esc(gateReasons)+'</b>'):'—']);

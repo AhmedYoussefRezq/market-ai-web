@@ -234,6 +234,10 @@ details.panel .panel-head:hover{color:var(--accent)}
 .rec-row:last-of-type{border-bottom:0}
 .rec-row span{color:var(--muted)}
 .rec-row b{color:var(--txt);font-weight:750}
+.rec-proof{display:inline-block;padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:800}
+.rec-proof.ok{color:var(--green);background:var(--green-soft);box-shadow:inset 0 0 0 1px rgba(43,217,168,.25)}
+.rec-proof.watch{color:#f0b64a;background:rgba(240,182,74,.12);box-shadow:inset 0 0 0 1px rgba(240,182,74,.3)}
+.rec-proof.fail{color:var(--red);background:var(--red-soft);box-shadow:inset 0 0 0 1px rgba(255,92,116,.25)}
 .rec-dir{padding:2px 9px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.02em}
 .rec-dir.buy{color:var(--green);background:var(--green-soft);box-shadow:inset 0 0 0 1px rgba(43,217,168,.25)}
 .rec-dir.sell{color:var(--red);background:var(--red-soft);box-shadow:inset 0 0 0 1px rgba(255,92,116,.25)}

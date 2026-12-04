@@ -917,3 +917,17 @@
 5. `pro.css`: تخطيط العمود الواحد + تنسيق summary (علامة مخفية + سهم بيتقلب) + قائمة الإعدادات المتقدمة المنسدلة + تنظيف قواعد `.rail` والـmedia query، ومن غير أي overflow أفقي.
 6. تحقق: `pro.js` سليم · 269/269 + 66/66 + 64/64 · كل 46 id بيستخدمهم `pro.js` موجودين في HTML · المتصفح المحلي: مفيش أخطاء console، مفيش overflow، وفتح كل اللوحات والشات سليم.
 7. النسخ: pro.js?v=102، pro.css?v=40، cache v106.
+
+## Step 98 - سطر «الإثبات الحي» في كارت التوصية — قيد التنفيذ
+1. إضافة `JL.proofProgress(items, opts)` في `journal_logic.js` (جوه نفس الكائن): بتاخد السجل، وتطلع `{n, target, need, enough, level, wins, rate, pf, net, gateAvg, note, text}`.
+2. مستويات الحكم: `sample` (لسا فاضي أو اكتر من 30 صفقة) · `ok` (PF الحقيقي فوق متوسط البوابة) · `watch` (أقل من البوابة) · `fail` (سال).
+3. `pro.js` `renderTrade`: تضيف صف «الإثبات الحي» في الكارت (مكان قريب من صف البوابة) بيتكتب من `JL.proofProgress` نفسه — مش حساب تاني.
+4. اختبارات في `verify_journal` للحالات (فاضي / عينة أولية / ok / fail) + تشغيل باقي الاختبارات.
+5. النسخ: journal_logic.js?v=4، pro.js?v=103، cache v107، commit/push، تحقق Actions وPages والموقع الحي.
+
+## Step 98 - سطر «الإثبات الحي» في كارت التوصية ✅
+1. `JL.proofProgress(items, opts)` في `journal_logic.js`: `{n, target, need, enough, level, wins, rate, pf, net, gateAvg, note, text}`.
+2. مستويات: `sample` (لسا فاضي أو اكتر من 30) · `ok` (PF الحقيقي بعد التكاليف فوق متوسط البوابة) · `watch` (أقل من البوابة) · `fail` (سال).
+3. `renderTrade` بيطلع صف «الإثبات الحي» في الكارت (قبل صف البوابة) بيتكتب من نفس الدالة — مش حساب منفصل.
+4. اختبارات: 274/274 في `verify_journal` (فاضي / عينة أولية / ok / fail / watch) · 66/66 · 64/64 التلغرام.
+5. النسخ: journal_logic.js?v=4، pro.js?v=103، cache v107.

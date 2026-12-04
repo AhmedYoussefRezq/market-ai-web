@@ -716,6 +716,25 @@ const C = { spread: 0.3, commission: 0 };
   eq('a tiny difference is not a verdict',
     JL.levelVerdict({ n: 10, net: 10 }, { n: 10, net: 9.6 }).better, null);
   eq('the comparison waits for samples', JL.levelVerdict({ n: 9, net: 20 }, { n: 10, net: 1 }).enough, false);
+
+  // The live proof line behind every recommendation: closed trades, real vs gate performance.
+  const mk = (r, status, gatePf) => ({ r: r, status: status, gatePf: gatePf });
+  const mkWin = (gatePf) => mk(2, 'win', gatePf);
+  const empty = JL.proofProgress([]);
+  eq('an empty journal is a small sample with no proof yet', [empty.n, empty.enough, empty.level, empty.text],
+    [0, false, 'sample', 'لسا مفيش صفقات مغلقة في السجل']);
+  const small = JL.proofProgress([mkWin(2), mkWin(2), mkWin(2)]);
+  eq('a short journal is labelled as a small sample', [small.level, small.enough], ['sample', false]);
+  const okP = JL.proofProgress(Array.from({ length: 30 }, () => mkWin(2)));
+  eq('thirty winning trades on the gate average are enough', [okP.n, okP.enough, okP.level],
+    [30, true, 'ok']);
+  const failP = JL.proofProgress(Array.from({ length: 30 }, () => mk(-1, 'loss', 2)));
+  eq('thirty losing trades are a fail, not a watch', [failP.level, failP.note.indexOf('سال') >= 0], ['fail', true]);
+  const watchP = JL.proofProgress([
+    ...Array.from({ length: 30 }, () => mk(2, 'win', 2)),
+    ...Array.from({ length: 30 }, () => mk(-1.5, 'loss', 2)),
+  ]);
+  eq('a real PF under the gate average is a watch', [watchP.level, watchP.n], ['watch', 60]);
 }
 
 console.log(fail ? '' : 'OK: all ' + pass + ' checks passed');

@@ -72,6 +72,53 @@
     return pfOf((list||[]).map(i=>netStatus(i,cfg).r));
   }
 
+  // The live proof behind a recommendation: how many closed trades the site has, how the
+  // real performance compares to the gate average, and what the remaining samples mean for
+  // the verdict. Same basis as the journal headline and the confidence bands, so the card,
+  // the journal and the tests all read the same numbers.
+  function proofProgress(items, opts){
+    const o=opts||{}, target=+o.target||30, cost=o.cost||{spread:0,commission:0};
+    const done=(items||[]).filter(function(i){ return i && i.r!=null && i.status!=='expired'; });
+    const n=done.length;
+    const info=n?group(done,cost):null;
+    const pf=info?info.pf:null, net=info?info.net:null, wins=info?info.wins:0, rate=info?info.rate:0;
+    const gatePfs=done.map(function(i){ return +i.gatePf; }).filter(function(v){ return isFinite(v)&&v>0; });
+    const gateAvg=gatePfs.length?gatePfs.reduce(function(a,v){ return a+v; },0)/gatePfs.length:null;
+    const enough=n>=target;
+    let level='sample', note='';
+    if(n===0){
+      level='sample';
+      note='السجل لسا فاضي — الحكم اللي فات هو على الباكتيست، والحقيقي بقى بانتظر صفقات.';
+    } else if(!enough){
+      level='sample';
+      note='العينة لسه صغيرة — '+(target-n)+' صفقة لازم تتقفل قبل الحكم. الاقتراح الحالي بيحسب على الباكتيست، مش على السجل الحقيقي.';
+    } else if(pf==null || !(+pf>0)){
+      level='fail';
+      note='الأداء الحقيقي بقى سال — الـPF الحقيقي بعد التكاليف '+(pf==null?'—':(+pf).toFixed(2))+', والبوابة مالتزمت بها.';
+    } else if(gateAvg==null){
+      level='ok';
+      note='السجل وصل للحد — الـPF الحقيقي بعد التكاليف '+(+pf).toFixed(2)+'، ومن غير متوسط بوابة مسجل بزود.';
+    } else if(+(pf)>=gateAvg){
+      level='ok';
+      note='السجل وصل للحد — الـPF الحقيقي بعد التكاليف '+(+pf).toFixed(2)+' فوق متوسط البوابة '+(+gateAvg).toFixed(2)+'R.';
+    } else {
+      level='watch';
+      note='السجل وصل للحد — الـPF الحقيقي بعد التكاليف '+(+pf).toFixed(2)+' أقل من متوسط البوابة '+(+gateAvg).toFixed(2)+'R.';
+    }
+    const need=Math.max(0, target-n);
+    const text=(function(){
+      const need=target-n;
+      const real=pf==null?'—':(+pf).toFixed(2);
+      const gate=gateAvg==null?'—':(+gateAvg).toFixed(2);
+      if(n===0) return 'لسا مفيش صفقات مغلقة في السجل';
+      if(level==='sample') return 'عينة أولية: '+n+'/'+target+' صفقة مغلقة · '+(target-n)+' باقية — لسا مستني الحكم على السجل';
+      if(level==='fail') return 'الإثبات الحي: '+n+'/'+target+' صفقة مغلقة · الـPF الحقيقي '+real+' سال';
+      return 'الإثبات الحي: '+n+'/'+target+' صفقة مغلقة · PF حقيقي '+real+' · البوابة '+gate;
+    })();
+    return {n:n, target:target, need:need, enough:enough, level:level, wins:wins,
+      rate:rate, pf:pf, net:net, gateAvg:gateAvg, note:note, text:text};
+  }
+
   // Position sizing and the risk verdict. The rules draft and the AI's answer both call
   // this, so "the smallest lot risks more than the plan" is one calculation, not two.
   function riskPlan(dist, prefs, opts){
@@ -557,7 +604,7 @@
       minPF:minPF, minTrades:minTrades, maxDD:maxDD, minStressPf:minStress};
   }
 
-  return {aiLevelSource, costR, netStatus, group, judgeStep, riskPlan, riskBlocked, chooseTrade,
+  return {aiLevelSource, costR, netStatus, group, proofProgress, judgeStep, riskPlan, riskBlocked, chooseTrade,
     openRisk, riskCapHit, frameDrift, driftByFrame, driftBlocks, driftSkipNote, driftSkipRow,
     refusal, confBands, confVerdict, netPf, costInR, stopDistance, pfOf, oosTrades, oosVerdict,
     wfSplit, wfVerdict, gateFull, stressCost, excursionStats, levelVerdict, median};
