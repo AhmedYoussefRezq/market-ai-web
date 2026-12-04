@@ -121,12 +121,6 @@ function switchModeAndRegen(m){
   const prefs=proPrefs(); prefs.mode=m; proSavePrefs(prefs);
   return proRecommend().catch(()=>{});
 }
-function applySimpleMode(on){
-  document.body.classList.toggle('simple', !!on);
-  const b=proEl('modeToggle'); if(b) b.textContent=on?'وضع بسيط':'وضع متقدم';
-  const prefs=proPrefs(); prefs.simpleMode=!!on; proSavePrefs(prefs);
-}
-function toggleSimpleMode(){ applySimpleMode(!document.body.classList.contains('simple')); if(LAST_DRAFT) renderTrade(LAST_DRAFT); }
 function closeOnboard(){ const ov=proEl('onboardOverlay'); if(ov) ov.style.display='none'; try{ localStorage.setItem('market-ai-onboard-v1','1'); }catch(e){} }
 function showOnboard(){ const ov=proEl('onboardOverlay'); let seen=true; try{ seen=!!localStorage.getItem('market-ai-onboard-v1'); }catch(e){} if(ov && !seen) ov.style.display='flex'; }
 function toggleProSettings(evt){
@@ -1494,52 +1488,6 @@ function verdictAr(v){
   if(/^(wait|hold|skip|no[- ]?trade|استنى|انتظر|لا\s)/.test(s)) return 'استنى';
   return String(v).trim();
 }
-function renderTradeSimple(t){
-  const out=proEl('recOut'); if(!out) return;
-  if(!t){ out.innerHTML='<p class="muted tiny">اضغط «توليد توصية».</p>'; return; }
-  const gate=t.gate||null;
-  const dir=String(t.side||'WAIT').toUpperCase();
-  const cls=dir==='BUY'?'buy':dir==='SELL'?'sell':'wait';
-  const ar=dir==='BUY'?'شراء':dir==='SELL'?'بيع':'انتظار';
-  if(t.entry==null){
-    const ref=JL.refusal(t,{minPF:STRAT.minPF});
-    const blockMsg=ref?ref.simple:'';
-    const btns=ref?(ref.actions||[]).map(id=>REC_ACTION_SIMPLE[id]||'').join(''):'';
-    out.innerHTML='<div class="simple-hero"><div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
-      '<p class="simple-sub">'+esc(blockMsg||'لا توجد إشارة دلوقتي — انتظر.')+'</p>'+btns+
-      (t.scan?'<p class="muted tiny">اتفحص: '+esc(t.scan)+'</p>':'')+
-      (ref&&ref.kind==='smc'?'<p class="muted tiny">تقدر توقف الفلتر من «SMC صارم» في الشريط العلوي.</p>':'')+
-      '</div>';
-    return;
-  }
-  const sideAr=dir==='BUY'?'شراء':'بيع';
-  out.innerHTML='<div class="simple-hero">'+
-    '<div class="simple-verdict '+cls+'">'+esc(ar)+'</div>'+
-    '<div class="simple-zones">'+
-      '<div><span>دخول</span><b>'+esc(fmt(t.entry))+'</b></div>'+
-      '<div><span>وقف</span><b class="neg">'+esc(fmt(t.stop))+'</b></div>'+
-      '<div><span>هدف</span><b class="pos">'+esc(fmt(t.tp))+'</b></div>'+
-    '</div>'+
-    (PRO_SMC?'<p class="simple-reason">سياق SMC (مش مُتحقق منه بعد): '+(PRO_SMC.trend||'—')+' · '+(PRO_SMC.premiumDiscount?PRO_SMC.premiumDiscount.currentZone:'—')+' · KZ: '+(PRO_SMC.killZone||'—')+'</p>':'')+
-    (t.frameConflict?'<p class="simple-reason">⚠️ رأي الـAI يعارض توافق '+t.frameConflict.against+' فريم مجتاز — راجع قبل التنفيذ.</p>':'')+
-    (t.driftSkipped&&t.driftSkipped.length
-      ? '<p class="simple-reason">⚡ اتخطّى '+esc(JL.driftSkipNote(t.driftSkipped))+' لانحرافه — الصفقة على '+esc(t.tf)+'.</p>': '')+
-    (t.drift&&(t.drift.level==='warn'||t.drift.level==='watch')
-      ? '<p class="simple-reason">⚠️ أداء '+esc(t.tf)+' الحقيقي PF '+esc(fmt(t.drift.pf))+' مقابل بوابة '+esc(fmt(t.drift.gatePf))+
-        ' — '+(t.drift.level==='warn'?'أقل بكتير من الباكتيست.':'أقل شوية من الباكتيست.')+'</p>': '')+
-    '<div class="action-box"><b>ماذا أفعل؟</b><ol>'+
-      (t.far
-        ? '<li><b>لا تدخل الآن.</b> انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+esc(fmt(Math.abs(t.entry-t.live)))+'$ بعيد).</li>'
-        : '<li>انتظر السعر يلمس <b>'+esc(fmt(t.entry))+'</b> ('+sideAr+').</li>')+
-      '<li>ضع وقف خسارة عند <b>'+esc(fmt(t.stop))+'</b>.</li>'+
-      '<li>هدف <b>'+esc(fmt(t.tp))+'</b>.</li>'+
-      (t.kind==='pending'?'<li>أمر معلّق — لا تدخل قبل أن يلمس السعر.</li>':'<li>دخول مع فتح الشمعة الجديدة.</li>')+
-    '</ol></div>'+
-    (t.ai&&t.ai.conditions?'<p class="simple-reason">🤖 '+esc(fmt(t.ai.conditions))+'</p>':'')+
-    (t.ai&&t.ai.risk?'<p class="muted tiny">⚠️ '+esc(fmt(t.ai.risk))+'</p>':'')+
-    '<button class="mini-btn" onclick="copyTrade()">نسخ التوصية</button>'+
-  '</div>';
-}
 function copyTrade(){
   if(!LAST_DRAFT||LAST_DRAFT.entry==null){ err('لا توجد توصية لنسخها.'); return; }
   const t=LAST_DRAFT, side=t.side==='BUY'?'شراء':'بيع';
@@ -1547,18 +1495,10 @@ function copyTrade(){
   try{ navigator.clipboard.writeText(txt); err('نسخ ✅ '+txt); }catch(e){ err(txt); }
 }
 /* ---------- رفض التوصية: موديل واحد نقي ---------- */
-// The card used to explain a refusal with a chain of ternaries duplicated in the full and
-// the simple view, and they could disagree. One pure model decides the reason, the rows,
-// the hint and the buttons; the views only paint it.
 const REC_ACTION={
   health:'<button onclick="runHealth()">افحص البيانات</button>',
   auto:'<button onclick="switchModeAndRegen(\'auto\')">جرّب الوضع التلقائي</button>',
   h4:'<button onclick="switchFrameAndRegen(\'H4\')">جرّب H4</button>'
-};
-const REC_ACTION_SIMPLE={
-  health:'<button class="rec-gen-btn" onclick="runHealth()">افحص البيانات</button>',
-  auto:'<button class="rec-gen-btn" onclick="switchModeAndRegen(&quot;auto&quot;)">جرّب الوضع التلقائي</button>',
-  h4:'<button class="rec-gen-btn" onclick="switchFrameAndRegen(&quot;H4&quot;)">جرّب H4</button>'
 };
 const REC_TONE={bad:'rec-merge bad',part:'rec-merge part',ok:'rec-merge ok',buy:'rec-dir buy',sell:'rec-dir sell',wait:'rec-dir wait'};
 // The record gets the last word on a number the card shows.
@@ -1579,7 +1519,6 @@ function recRefusal(t){
 function renderTrade(t){
   if(REC_PIN && t!==REC_PIN) return;
   LAST_DRAFT=t;
-  if(document.body.classList.contains('simple')){ renderTradeSimple(t); return; }
   const out=proEl('recOut'); if(!out) return;
   if(!t){ out.innerHTML='<p class="muted tiny">مفيش صفقة تتولد دلوقتي.</p>'; return; }
   const plan=t.plan||{};
@@ -2485,7 +2424,6 @@ function proInit(){
     prefs0.interval='H4'; prefs0._h4default=1; proSavePrefs(prefs0);
   }
   const iv=proEl('proInterval'); if(iv) iv.value=(proPrefs().interval)||'H4';
-  applySimpleMode(proPrefs().simpleMode !== false);
   const md=proEl('proMode'); if(md) md.value=proMode();
   proFillModels();
   const q=proEl('quickPrompts');

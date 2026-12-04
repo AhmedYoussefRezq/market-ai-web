@@ -902,3 +902,9 @@
 4. `gateFull` بيرجّع `oosNet` (صافي R للنص التاني) → الكارت بيقول «الرفض منع خسارة X R خارج العيّنة» أو «ضيّع X R».
 5. اللوحة: بلوك MAE/MFE + حكم الـAI + R/صفقة لكل مجموعة + CSV فيه `MAE_R`/`MFE_R`.
 6. تحقق: `verify_journal` 269/269 (BUY/SELL/stop-first/انتهاء/إحصاء/وسيط/حكم AI/oosNet) · `verify_strategy` 66/66 · `test_telegram_alert` 64/64. النسخ: journal_logic.js?v=3، pro.js?v=100، cache v104.
+
+## Step 96 - إلغاء «الوضع البسيط» ✅
+- اتشال زرار `modeToggle` من الهيدر، و`applySimpleMode`/`toggleSimpleMode`، ومكوّن `renderTradeSimple`، و`REC_ACTION_SIMPLE`، وفرع `body.simple` في `renderTrade`، ونداء التهيئة.
+- اتشالت قواعد CSS بتاعة `body.simple` و`simple-hero`/`simple-zones`/`simple-reason`، فرجع الشريط واللوحات الكاملة ظاهرة دايمًا.
+- نموذج الرفض النقي (`JL.refusal`) زي ما هو، والكارت التفصيلي هو اللي بيترسم دايمًا.
+- تحقق: `pro.js` سليم، 269/269 + 66/66 + 64/64. النسخ: pro.js?v=101، pro.css?v=39، cache v105.
